@@ -1,3 +1,2 @@
-// Optional: Set a Supabase project URL and public/publishable key to enable sharing
-// for everyone who opens the GitHub Pages URL. Never use a service_role or secret key.
-window.ISLAND_LEDGER_CONFIG = { supabaseUrl: "", supabasePublicKey: "" };
+// This project URL and publishable key are intentionally public. No owner access or secret key is embedded.
+window.ISLAND_LEDGER_CONFIG = {"supabaseUrl":"https://mojeirccxnjhtixdmjph.supabase.co","supabasePublicKey":"sb_publishable_tqf8xu7cwzQhDn_7m1WECQ_nm5qX04R"};

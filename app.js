@@ -10,6 +10,7 @@ const CATS = [
   {name:"Other",icon:"•",color:"#a5afa2"}
 ];
 const STORE="island-ledger-v1", ROOMSTORE="island-ledger-room-v1", NAMESTORE="island-ledger-name-v1";
+const IMPORTSTORE="island-ledger-imported-v1:";
 const fmt=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(Number(n||0)/100);
 const compact=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:1}).format(n/100);
 const dateLabel=(s,short=false)=>s?new Date(s+"T12:00:00").toLocaleDateString("en-US",short?{month:"short",day:"numeric"}:{month:"short",day:"numeric",year:"numeric"}):"";
@@ -38,14 +39,16 @@ function validTrip(t){
 }
 function validRoom(r){return r&&/^[0-9a-f-]{36}$/i.test(r.id)&&/^[0-9a-f]{64}$/.test(r.access)}
 function notice(message="",error=false){$("notice").hidden=!message;$("notice").textContent=message;$("notice").classList.toggle("error",error)}
+function noticeAction(message,label){notice(message);const b=node("button","button outline compact",label);b.style.margin="6px 0 0 8px";b.onclick=()=>{showShare();$("shareDialog").showModal()};$("notice").append(b)}
 function toast(message){$("toast").textContent=message;$("toast").classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("show"),2600)}
 function isOwner(){return (!room||role==="owner")&&!roomBlocked;}
 function syncStatus(status,label){$("syncBadge").className="status "+status;$("syncBadge").querySelector("span").textContent=label;$("footerStatus").textContent=room?(connected?"Cloud sync · Updates every 5 seconds":"Cloud sync · Reconnecting"):"Stored on this device · Enable sharing when ready"}
 function assign(t){if(!validTrip(t))throw Error("The trip data is invalid.");trip=t;}
 function updateControls(){
   for(const id of ["addBtn","addBtn2","emptyAdd","settingsBtn","heroSettings","budgetBtn"])$(id).hidden=!isOwner();
-  $("shareBtn").hidden=!!room&&role==="pending";
-  $("shareBtn").querySelector("span").textContent=isOwner()?"Share trip":"View link";
+  $("shareBtn").hidden=false;
+  $("shareBtn").querySelector("span").textContent=(!room||role==="pending")?"Connect trip":isOwner()?"Share trip":"View link";
+  $("shareBtn").setAttribute("aria-label",(!room||role==="pending")?"Connect trip":isOwner()?"Share trip":"View link");
 }
 function render(){
   $("tripTitle").textContent=trip.title||"Hawaii trip";
@@ -104,7 +107,9 @@ async function rpc(fn,payload){
 function applyCloud(result){
   if(!result||!["owner","viewer"].includes(result.role)||!Number.isSafeInteger(result.revision)||!validTrip(result.data))throw Error("This trip link is invalid or is no longer available.");
   if(result.revision>=revision||role==="pending"){assign(result.data);revision=result.revision;role=result.role;}
-  connected=true;roomBlocked=false;syncStatus("live",role==="owner"?"Live sync":"Live view");notice(role==="viewer"?"You're viewing this trip live. Only the owner can edit expenses.":"");
+  connected=true;roomBlocked=false;syncStatus("live",role==="owner"?"Live sync":"Live view");
+  const local=role==="owner"?localImportCandidate():null;
+  if(local)noticeAction(`You have ${local.expenses.length} expense(s) saved only on this device.`,"Import saved expenses");else notice(role==="viewer"?"You're viewing this trip live. Only the owner can edit expenses.":"");
   render();
 }
 async function pull({initial=false}={}){
@@ -151,7 +156,41 @@ $("confirmDelete").onclick=async()=>{const b=$("confirmDelete");b.disabled=true;
 function openSettings(){if(!isOwner())return;$("settingsTitle").value=trip.title;$("settingsStart").value=trip.start||"";$("settingsEnd").value=trip.end||"";$("settingsBudget").value=trip.budget?(trip.budget/100).toFixed(2):"";$("settingsName").value=name;$("settingsError").textContent="";$("settingsDialog").showModal()}
 $("settingsForm").onsubmit=async ev=>{ev.preventDefault();const b=$("saveSettings");b.disabled=true;try{const title=$("settingsTitle").value.trim(),start=$("settingsStart").value,end=$("settingsEnd").value,budget=Math.round(Number($("settingsBudget").value||0)*100);if(!title||!Number.isSafeInteger(budget)||budget<0)throw Error("Enter a trip name and a valid budget.");if(start&&end&&start>end)throw Error("End date must be on or after start date.");await mutate(t=>Object.assign(t,{title,start,end,budget}));name=$("settingsName").value.trim();store(NAMESTORE,name);$("settingsDialog").close();toast("Trip details saved")}catch(e){$("settingsError").textContent=e.message}finally{b.disabled=false}};
 function shareURL(token,viewerToken){
-  const url=new URL(location.href);url.hash=new URLSearchParams({room:room.id,access:token,url:config.url,key:config.key,...(viewerToken?{viewer:viewerToken}:{})}).toString();url.search="";return url.href;
+  const url=new URL(location.href);url.hash=new URLSearchParams({room:room.id,access:token,...(viewerToken?{viewer:viewerToken}:{})}).toString();url.search="";return url.href;
+}
+function localImportCandidate(){
+  if(!room||read(IMPORTSTORE+room.id,false))return null;
+  const t=read(STORE,null);
+  return validTrip(t)&&(t.expenses.length||t.budget||t.start||t.end||t.title!=="Hawaii trip")?t:null;
+}
+async function importLocalExpenses(){
+  const source=localImportCandidate();if(!source)throw Error("No local expenses to import.");
+  await mutate(t=>{
+    const cloudWasEmpty=t.expenses.length===0&&t.budget===0&&!t.start&&!t.end&&t.title==="Hawaii trip";
+    const ids=new Set(t.expenses.map(e=>e.id));
+    for(const e of source.expenses)if(!ids.has(e.id)){t.expenses.push(clone(e));ids.add(e.id)}
+    if(cloudWasEmpty){t.title=source.title;t.budget=source.budget;t.start=source.start||"";t.end=source.end||""}
+  });
+  store(IMPORTSTORE+room.id,true);notice("");render();toast("Local expenses imported");
+}
+function parseTripLink(value){
+  const u=new URL(value.trim(),location.href);
+  if(u.origin!==location.origin||u.pathname.replace(/index\.html$/,"")!==location.pathname.replace(/index\.html$/,""))throw Error("Paste the Hawaii Trip link from your account.");
+  const p=new URLSearchParams(u.hash.slice(1)),r={id:p.get("room"),access:p.get("access"),viewer:p.get("viewer")||undefined,config:validConfig(configured.supabaseUrl,configured.supabasePublicKey)};
+  if(!validRoom(r)||r.viewer&&!/^[0-9a-f]{64}$/.test(r.viewer))throw Error("This is not a valid private trip link.");
+  return r;
+}
+async function connectExisting(value){
+  if(busy||pollInFlight)throw Error("Please wait for the current operation.");
+  const r=parseTripLink(value),oldConfig=config;busy=true;config=r.config;
+  try{
+    const result=await rpc("island_trip_read",{p_id:r.id,p_token:r.access});
+    if(!result||!validTrip(result.data)||!Number.isSafeInteger(result.revision)||!["owner","viewer"].includes(result.role))throw Error("Trip unavailable or invalid access link.");
+    room=r;role="pending";revision=0;applyCloud(result);
+    if(!store(ROOMSTORE,r))notice("The connection is live, but this device could not save the private link. Keep your link to reconnect.",true);
+    startPolling();toast("Cloud trip connected");
+  }catch(e){config=oldConfig;throw e}
+  finally{busy=false}
 }
 async function copy(text){try{await navigator.clipboard.writeText(text);toast("Link copied")}catch{toast("Select and copy the link manually")}}
 function linkBlock(title,description,link){
@@ -159,38 +198,28 @@ function linkBlock(title,description,link){
   input.type="text";input.readOnly=true;input.value=link;input.setAttribute("aria-label",title);input.onclick=()=>input.select();btn.onclick=()=>copy(link);row.append(input,btn);block.append(node("h3","",title),node("p","",description),row);return block;
 }
 function setupField(label,placeholder,type="text",value=""){const l=node("label","field",label),i=node("input");i.placeholder=placeholder;i.type=type;i.value=value;i.autocomplete="off";l.append(i);return [l,i]}
-async function activateCloud(url,key){
-  if(room)throw Error("A shared trip is already connected.");
-  if(!isOwner())throw Error("Only the owner can create a shared trip.");
-  config=validConfig(url.trim(),key.trim());
-  const pending=read(ROOMSTORE,null);
-  const r=pending?.pending&&validRoom(pending)&&pending.config?.url===config.url&&pending.config?.key===config.key?{id:pending.id,access:pending.access,viewer:pending.viewer,config}:{id:uuid(),access:secret(),viewer:secret(),config};
-  // Retain capability keys before sending; a lost network response can be recovered.
-  if(!store(ROOMSTORE,{...r,pending:true}))throw Error("Browser storage is unavailable. Enable storage to preserve your owner key.");
-  room=r;role="pending";roomBlocked=true;busy=true;updateControls();
-  try{let result;
-    try{result=await rpc("island_trip_create",{p_id:r.id,p_owner:r.access,p_viewer:r.viewer,p_data:trip})}
-    catch(e){try{result=await rpc("island_trip_read",{p_id:r.id,p_token:r.access})}catch{throw e}}
-    applyCloud(result);store(ROOMSTORE,r);startPolling();toast("Live trip created");
-  }catch(e){room=null;role="owner";roomBlocked=false;syncStatus("","On this device");render();throw e}
-  finally{busy=false}
-}
 function showShare(){
   const box=$("shareContents");box.replaceChildren();$("shareError").textContent="";
-  if(room&&role==="pending"){box.append(node("p","share-message","Connecting to your shared trip…"));return}
-  if(room){
+  if(room&&role==="pending")box.append(node("p","share-message","Connection is not confirmed. Paste the private trip link again to reconnect."));
+  if(room&&role!=="pending"){
     if(role==="viewer"){box.append(linkBlock("Read-only trip link","Anyone with this private link can view your expenses.",shareURL(room.access)));return}
     if(room.viewer)box.append(linkBlock("Friends’ live link","Read-only. Send this link to friends to let them see expenses and totals as they update.",shareURL(room.viewer)));
     else box.append(node("p","share-message","Your viewer link isn't stored on this device. Use the original owner device or the owner link that includes the viewer key."));
     box.append(linkBlock("Your private owner link","Keep this secret. Anyone with it can edit the trip, so save it somewhere safe and never send it to friends.",shareURL(room.access,room.viewer)));
+    const saved=localImportCandidate();
+    if(saved){
+      const block=node("div","share-block"),btn=node("button","button primary","Import saved expenses");
+      block.append(node("h3","","Expenses saved on this device"),node("p","",saved.expenses.length+" local expense(s). Import into the shared ledger. Existing entries with the same ID are kept, and the original local copy is retained."),btn);box.append(block);
+      btn.onclick=async()=>{btn.disabled=true;$("shareError").textContent="";try{await importLocalExpenses();showShare()}catch(e){$("shareError").textContent=e.message}finally{btn.disabled=false}};
+    }
     box.append(node("p","share-message","Live views refresh automatically every 5 seconds while the page is open and online. Links are bearer credentials: forward them only to people you trust."));
     return;
   }
-  box.append(node("p","share-message","Your trip is currently saved locally. Connect a Supabase project to publish a private, read-only live link for friends."));
-  const form=node("form","share-setup"),[urlLabel,url]=setupField("Supabase project URL","https://YOUR-PROJECT.supabase.co","url",config.url),[keyLabel,key]=setupField("Public publishable / anon key","sb_publishable_…","text",config.key),button=node("button","button primary","Enable live sharing");
-  url.required=key.required=true;button.type="submit";form.append(urlLabel,keyLabel,button);form.onsubmit=async ev=>{ev.preventDefault();button.disabled=true;$("shareError").textContent="";try{await activateCloud(url.value,key.value);showShare()}catch(e){$("shareError").textContent=e.message+" If you haven't set up the database, run schema.sql in the Supabase SQL Editor first."}finally{button.disabled=false}};
-  const help=node("p","share-message");help.append(document.createTextNode("First time? Create a free project in "),Object.assign(node("a","","Supabase"),{href:"https://supabase.com/dashboard",target:"_blank",rel:"noopener noreferrer"}),document.createTextNode(", then run the included schema.sql. See README.md for setup instructions. Do not use a service-role key."));
-  box.append(form,help);
+  box.append(node("p","share-message","Your expenses are still saved locally on this device. Connect using your private owner link to use the same ledger on your iPhone, Safari and computer."));
+  const form=node("form","share-setup"),[linkLabel,link]=setupField("Private trip link","Paste your owner link here","text",""),button=node("button","button primary","Connect to trip");
+  link.required=true;button.type="submit";form.append(linkLabel,button);
+  form.onsubmit=async ev=>{ev.preventDefault();button.disabled=true;$("shareError").textContent="";try{await connectExisting(link.value);showShare()}catch(e){$("shareError").textContent=e.message}finally{button.disabled=false}};
+  box.append(form,node("p","share-message","After connecting, use Import saved expenses if this device already has spending recorded. Never paste or share the owner link with friends."));
 }
 $("shareBtn").onclick=()=>{showShare();$("shareDialog").showModal()};
 function exportCSV(){
@@ -211,10 +240,10 @@ document.addEventListener("visibilitychange",()=>{if(document.visibilityState===
   const params=new URLSearchParams(location.hash.slice(1));let incoming=null;let fromLink=false;
   try{
     if(params.has("room")||params.has("access")){
-      fromLink=true;incoming={id:params.get("room"),access:params.get("access"),viewer:params.get("viewer")||undefined,config:validConfig(params.get("url")||config.url,params.get("key")||config.key)};
-      if(!validRoom(incoming)||incoming.viewer&&!/^[0-9a-f]{64}$/.test(incoming.viewer))throw Error("Invalid shared link.");
-    }else{incoming=read(ROOMSTORE,null);if(incoming){if(!validRoom(incoming))throw Error("Stored trip link is invalid.");incoming.config=validConfig(incoming.config.url,incoming.config.key)}}
+      fromLink=true;incoming=parseTripLink(location.href);
+    }else{incoming=read(ROOMSTORE,null);if(incoming){if(!validRoom(incoming))throw Error("Stored trip link is invalid.");incoming.config=validConfig(configured.supabaseUrl,configured.supabasePublicKey)}}
     if(incoming){room=incoming;config=room.config;role="pending";roomBlocked=true;assign(emptyTrip());syncStatus("","Connecting");render();await pull({initial:true});if(connected&&role==="owner"){room={id:room.id,access:room.access,viewer:room.viewer,config:room.config};const saved=store(ROOMSTORE,room);if(fromLink&&saved)history.replaceState(null,"",location.pathname+location.search)}else if(incoming.pending&&!fromLink){room=null;role="owner";roomBlocked=false;assign(read(STORE,emptyTrip()));syncStatus("","On this device");notice("Cloud setup is incomplete. Open Share trip to retry.");render();return}startPolling();return}
   }catch(e){roomBlocked=true;role="pending";assign(emptyTrip());notice(e.message,true);syncStatus("error","Invalid link")}
+  if(!room&&!roomBlocked)noticeAction("Your spending is saved locally. Connect your private cloud ledger to sync across devices.","Connect trip");
   render();
 })();
