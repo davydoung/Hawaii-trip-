@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f7f2">
+<meta name="referrer" content="no-referrer">
+<title>Island Ledger — Hawaii trip spending</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231c6253'/%3E%3Ctext x='32' y='45' text-anchor='middle' font-size='36'%3E🌴%3C/text%3E%3C/svg%3E">
+<script src="config.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="nav wrap">
+    <a href="./" class="brand" aria-label="Island Ledger home"><span class="brandmark">✳</span><span>Island<span class="brand-light">Ledger</span></span></a>
+    <div class="nav-right"><span id="syncBadge" class="status"><i></i><span>On this device</span></span><button id="settingsBtn" class="icon-button" aria-label="Trip settings" title="Trip settings">⚙</button><button class="button outline share-nav" id="shareBtn">↗ <span>Share trip</span></button></div>
+  </div>
+</header>
+<main class="wrap">
+  <section class="hero">
+    <div class="hero-copy"><div class="eyebrow"> HAWAII, USA <span>·</span> TRIP WALLET</div><h1 id="tripTitle">Hawaii trip</h1><p id="tripDates">Track every adventure, one expense at a time.</p><div class="hero-controls"><button class="button primary" id="addBtn"><span class="plus">+</span> Add expense</button><button class="button ghost" id="heroSettings">Trip details</button></div></div>
+    <div class="hero-art" aria-hidden="true"><div class="sun"></div><div class="mountain m1"></div><div class="mountain m2"></div><div class="island"></div><div class="wave w1"></div><div class="wave w2"></div><span class="palm">🌴</span></div>
+    <div class="hero-caption">Aloha, adventure awaits.</div>
+  </section>
+  <div id="notice" class="notice" hidden></div>
+  <section class="metrics" aria-label="Trip summary">
+    <div class="metric total"><div class="metric-label">Total spent <span class="metric-icon">↗</span></div><div class="metric-value" id="totalSpent">$0.00</div><div class="metric-detail" id="spendCount">0 expenses · USD</div></div>
+    <div class="metric"><div class="metric-label">Trip budget <span class="metric-icon">◎</span></div><div class="metric-value" id="budgetAmount">Not set</div><button class="text-button" id="budgetBtn">Set a budget →</button></div>
+    <div class="metric"><div class="metric-label">Remaining <span class="metric-icon">⊙</span></div><div class="metric-value" id="remaining">—</div><div class="metric-detail" id="budgetStatus">Set a budget to track this</div><div class="progress"><div id="budgetProgress"></div></div></div>
+    <div class="metric"><div class="metric-label">Average per day <span class="metric-icon">▦</span></div><div class="metric-value" id="dailyAverage">$0.00</div><div class="metric-detail" id="dayCount">0 spending days</div></div>
+  </section>
+  <section class="dashboard">
+    <article class="card categories"><div class="card-header"><div><h2>Spending breakdown</h2><p>Where your money goes</p></div><span class="small-tag">USD</span></div>
+      <div class="chart-area"><div class="donut" id="donut" role="img" aria-label="No spending yet"><div class="donut-center"><span>Total spent</span><strong id="donutTotal">$0.00</strong></div></div><div class="legend" id="legend"></div></div>
+      <div class="card-footer">Categories update automatically as you add expenses.</div>
+    </article>
+    <article class="card daily"><div class="card-header"><div><h2>Daily spending</h2><p>Latest 7 spending days</p></div></div><div class="daily-content" id="dailyChart"></div></article>
+  </section>
+  <section class="card ledger">
+    <div class="card-header ledger-header"><div><h2>Expenses <span class="count" id="expenseBadge">0</span></h2><p>Manage and review trip transactions</p></div><div class="ledger-actions"><button class="button outline compact" id="exportBtn">↓ Export CSV</button><button class="button primary compact" id="addBtn2">+ Add expense</button></div></div>
+    <div class="filterbar"><label class="search"><span>⌕</span><input type="search" id="searchInput" placeholder="Search expenses…" aria-label="Search expenses"></label><select id="categoryFilter" aria-label="Filter category"><option value="">All categories</option></select><select id="sortOrder" aria-label="Sort expenses"><option value="recent">Newest first</option><option value="oldest">Oldest first</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></div>
+    <div class="table-wrap"><table id="expenseTable"><thead><tr><th>Expense</th><th>Category</th><th>Date</th><th>Paid by</th><th class="amount">Amount</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="expenseRows"></tbody></table></div>
+    <div id="emptyState" class="empty"><span class="empty-icon">+</span><h3>No expenses yet</h3><p>From a coffee in Waikiki to your hotel stay, add your first expense to get started.</p><button class="button primary" id="emptyAdd">Add your first expense</button></div>
+    <div class="ledger-footer"><span id="resultsCount">0 expenses</span><strong id="resultsTotal">$0.00</strong></div>
+  </section>
+  <footer class="footer"><span>Island Ledger · Your travel spending, in one place.</span><span id="footerStatus">Local storage · No account required</span></footer>
+</main>
+<dialog id="expenseDialog"><form id="expenseForm"><div class="dialog-head"><div><h2 id="expenseDialogTitle">Add expense</h2><p>Record a purchase in US dollars.</p></div><button type="button" class="icon-button close" data-close="expenseDialog" aria-label="Close">×</button></div>
+  <div class="form-grid"><label class="full">Amount (USD)<div class="money-input"><span>$</span><input id="expenseAmount" type="number" inputmode="decimal" min="0.01" max="9999999.99" step="0.01" placeholder="0.00" required></div></label>
+    <label class="full">Description<input id="expenseDescription" type="text" maxlength="120" placeholder="e.g. Dinner at Waikiki" required></label><label>Category<select id="expenseCategory" required></select></label><label>Date<input type="date" id="expenseDate" required></label><label class="full">Paid by<input id="expensePayer" maxlength="80" placeholder="Your name or friend's name"></label><label class="full">Notes (optional)<textarea id="expenseNotes" maxlength="500" rows="2" placeholder="Any details you want to remember"></textarea></label></div><p class="form-error" id="expenseError" role="alert"></p><div class="dialog-actions"><button type="button" class="button outline" data-close="expenseDialog">Cancel</button><button type="submit" id="saveExpense" class="button primary">Save expense</button></div></form></dialog>
+<dialog id="settingsDialog"><form id="settingsForm"><div class="dialog-head"><div><h2>Trip details</h2><p>Customize your Hawaii spending tracker.</p></div><button type="button" class="icon-button close" data-close="settingsDialog" aria-label="Close">×</button></div><div class="form-grid"><label class="full">Trip name<input id="settingsTitle" maxlength="80" required></label><label>Start date<input id="settingsStart" type="date"></label><label>End date<input id="settingsEnd" type="date"></label><label class="full">Total budget (USD)<div class="money-input"><span>$</span><input id="settingsBudget" type="number" step="0.01" min="0" max="99999999.99" placeholder="Optional"></div></label><label class="full">Your default name<input id="settingsName" maxlength="80" placeholder="e.g. Davy"></label></div><p id="settingsError" class="form-error" role="alert"></p><div class="dialog-actions"><button type="button" class="button outline" data-close="settingsDialog">Cancel</button><button class="button primary" type="submit" id="saveSettings">Save trip</button></div></form></dialog>
+<dialog id="shareDialog"><div class="dialog-head"><div><h2>Share your trip</h2><p>Keep everyone updated from anywhere.</p></div><button class="icon-button close" data-close="shareDialog" aria-label="Close">×</button></div><div id="shareContents"></div><p id="shareError" role="alert" class="form-error"></p></dialog>
+<dialog id="deleteDialog"><div class="dialog-head"><div><h2>Delete expense?</h2><p id="deleteText">This removes the expense from the trip.</p></div><button class="icon-button close" data-close="deleteDialog" aria-label="Close">×</button></div><div class="dialog-actions"><button class="button outline" data-close="deleteDialog">Cancel</button><button id="confirmDelete" class="button danger">Delete expense</button></div><p class="form-error" id="deleteError" role="alert"></p></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,220 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const CATS = [
+  {name:"Food & drinks",icon:"◉",color:"#2c8871"},
+  {name:"Accommodation",icon:"⌂",color:"#e4ad62"},
+  {name:"Transportation",icon:"↗",color:"#5b9ec0"},
+  {name:"Activities",icon:"✳",color:"#b298ce"},
+  {name:"Shopping",icon:"◇",color:"#d98279"},
+  {name:"Flights",icon:"✈",color:"#7893b6"},
+  {name:"Other",icon:"•",color:"#a5afa2"}
+];
+const STORE="island-ledger-v1", ROOMSTORE="island-ledger-room-v1", NAMESTORE="island-ledger-name-v1";
+const fmt=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(Number(n||0)/100);
+const compact=n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:1}).format(n/100);
+const dateLabel=(s,short=false)=>s?new Date(s+"T12:00:00").toLocaleDateString("en-US",short?{month:"short",day:"numeric"}:{month:"short",day:"numeric",year:"numeric"}):"";
+const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const clone=o=>JSON.parse(JSON.stringify(o));
+const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}};
+const store=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true}catch{return false}};
+const emptyTrip=()=>({title:"Hawaii trip",start:"",end:"",budget:0,expenses:[]});
+let trip=read(STORE,emptyTrip()), name=read(NAMESTORE,""), room=null, revision=0, role="owner", busy=false, editId=null, deleteId=null, connected=false, timer, pollInFlight=false, toastTimer, roomBlocked=false;
+const configured=window.ISLAND_LEDGER_CONFIG||{};
+let config={url:configured.supabaseUrl||"",key:configured.supabasePublicKey||""};
+function node(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function uuid(){return crypto.randomUUID?crypto.randomUUID():[4,2,2,2,6].map((n,i)=>Array.from(crypto.getRandomValues(new Uint8Array(n)),v=>v.toString(16).padStart(2,"0")).join("")).join("-").replace(/^(........-....-).(...)/,"$14$2").replace(/^(........-....-....-).(...)/,"$18$2")}
+function secret(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,"0")).join("")}
+function validConfig(url,key){
+  let u;try{u=new URL(url)}catch{throw Error("Enter a valid Supabase project URL.")}
+  if(u.protocol!=="https:"||!u.hostname.endsWith(".supabase.co")||u.pathname!=="/"||u.search||u.hash||u.username||u.password||u.port)throw Error("Use your https://PROJECT.supabase.co URL (without a path).");
+  if(key.startsWith("sb_secret_"))throw Error("Never use a secret key. Use the public publishable or legacy anon key.");
+  if(!key.startsWith("sb_publishable_")){
+    try{const part=key.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");if(JSON.parse(atob(part)).role!=="anon")throw Error();}catch{throw Error("Enter a Supabase publishable or legacy anon key.")}
+  }
+  return {url:u.origin,key};
+}
+function validTrip(t){
+  return t&&typeof t.title==="string"&&Array.isArray(t.expenses)&&Number.isSafeInteger(t.budget)&&t.budget>=0&&t.expenses.every(e=>typeof e.id==="string"&&typeof e.description==="string"&&Number.isSafeInteger(e.cents)&&e.cents>0&&typeof e.date==="string"&&CATS.some(c=>c.name===e.category));
+}
+function validRoom(r){return r&&/^[0-9a-f-]{36}$/i.test(r.id)&&/^[0-9a-f]{64}$/.test(r.access)}
+function notice(message="",error=false){$("notice").hidden=!message;$("notice").textContent=message;$("notice").classList.toggle("error",error)}
+function toast(message){$("toast").textContent=message;$("toast").classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("show"),2600)}
+function isOwner(){return (!room||role==="owner")&&!roomBlocked;}
+function syncStatus(status,label){$("syncBadge").className="status "+status;$("syncBadge").querySelector("span").textContent=label;$("footerStatus").textContent=room?(connected?"Cloud sync · Updates every 5 seconds":"Cloud sync · Reconnecting"):"Stored on this device · Enable sharing when ready"}
+function assign(t){if(!validTrip(t))throw Error("The trip data is invalid.");trip=t;}
+function updateControls(){
+  for(const id of ["addBtn","addBtn2","emptyAdd","settingsBtn","heroSettings","budgetBtn"])$(id).hidden=!isOwner();
+  $("shareBtn").hidden=!!room&&role==="pending";
+  $("shareBtn").querySelector("span").textContent=isOwner()?"Share trip":"View link";
+}
+function render(){
+  $("tripTitle").textContent=trip.title||"Hawaii trip";
+  $("tripDates").textContent=trip.start||trip.end?[dateLabel(trip.start),dateLabel(trip.end)].filter(Boolean).join(" – ")+" · Hawaii, USA":"Track every adventure, one expense at a time.";
+  const total=trip.expenses.reduce((a,e)=>a+e.cents,0), budget=trip.budget||0, count=trip.expenses.length;
+  $("totalSpent").textContent=fmt(total);$("spendCount").textContent=count+" expense"+(count===1?"":"s")+" · USD";
+  $("budgetAmount").textContent=budget?fmt(budget):"Not set";$("budgetBtn").textContent=budget?"Edit budget →":"Set a budget →";
+  $("remaining").textContent=budget?fmt(budget-total):"—";$("remaining").classList.toggle("negative",!!budget&&total>budget);
+  const pct=budget?total/budget*100:0;$("budgetStatus").textContent=budget?(pct>100?Math.round(pct-100)+"% over budget":Math.round(pct)+"% of budget used"):"Set a budget to track this";
+  $("budgetProgress").style.width=Math.min(100,pct)+"%";$("budgetProgress").classList.toggle("over",pct>100);
+  const byDay={};for(const e of trip.expenses)byDay[e.date]=(byDay[e.date]||0)+e.cents;
+  const dates=Object.keys(byDay).sort();const days=dates.length;
+  $("dailyAverage").textContent=fmt(days?Math.round(total/days):0);$("dayCount").textContent=days+" spending day"+(days===1?"":"s");
+  $("donutTotal").textContent=fmt(total);const amounts=CATS.map(c=>({...c,cents:trip.expenses.filter(e=>e.category===c.name).reduce((a,e)=>a+e.cents,0)}));let cursor=0;
+  const segments=amounts.filter(c=>c.cents).map(c=>{const start=cursor;cursor+=c.cents/total*100;return c.color+" "+start+"% "+cursor+"%"});
+  $("donut").style.background=total?"conic-gradient("+segments.join(",")+")":"conic-gradient(#eaf0eb 0 100%)";
+  $("donut").setAttribute("aria-label",total?amounts.filter(c=>c.cents).map(c=>c.name+": "+fmt(c.cents)).join(", "):"No spending yet");
+  $("legend").replaceChildren(...amounts.map(c=>{const item=node("div","legend-item");const dot=node("span","legend-dot");dot.style.background=c.color;item.append(dot,node("span","",c.name),node("span","legend-value",fmt(c.cents)));return item}));
+  const chart=$("dailyChart");chart.replaceChildren();
+  if(!days)chart.append(node("div","chart-empty","Your spending by date will appear here."));
+  else{const bars=node("div","bars"),last=dates.slice(-7),max=Math.max(...last.map(d=>byDay[d]));for(const d of last){const col=node("div","bar-column"),track=node("div","bar-track"),fill=node("div","bar-fill");fill.style.height=byDay[d]/max*100+"%";track.append(fill);col.title=dateLabel(d)+": "+fmt(byDay[d]);col.append(node("span","bar-value",compact(byDay[d])),track,node("span","bar-label",dateLabel(d,true)));bars.append(col)}chart.append(bars)}
+  $("expenseBadge").textContent=count;updateControls();renderRows();
+}
+function renderRows(){
+  const q=$("searchInput").value.trim().toLowerCase(),category=$("categoryFilter").value,sort=$("sortOrder").value;
+  let expenses=trip.expenses.filter(e=>(!category||e.category===category)&&(!q||[e.description,e.category,e.payer,e.notes,e.date].join(" ").toLowerCase().includes(q)));
+  const recent=(a,b)=>b.date.localeCompare(a.date)||String(b.created||"").localeCompare(String(a.created||""));
+  expenses.sort(sort==="oldest"?(a,b)=>-recent(a,b):sort==="high"?(a,b)=>b.cents-a.cents||recent(a,b):sort==="low"?(a,b)=>a.cents-b.cents||recent(a,b):recent);
+  const rows=$("expenseRows");rows.replaceChildren();
+  for(const e of expenses){
+    const tr=node("tr"),details=node("td"),cat=node("td"),pill=node("span","category-pill"),c=CATS.find(c=>c.name===e.category),dot=node("span","legend-dot");dot.style.background=c.color;
+    details.append(node("div","expense-title",e.description));if(e.notes)details.append(node("div","expense-note",e.notes));
+    pill.append(dot,node("span","",c.name));cat.append(pill);const actions=node("td"),buttons=node("div","row-actions");
+    if(isOwner()){const edit=node("button","","✎"),del=node("button","delete","×");edit.type=del.type="button";edit.title=edit.ariaLabel="Edit "+e.description;del.title=del.ariaLabel="Delete "+e.description;edit.onclick=()=>openExpense(e.id);del.onclick=()=>openDelete(e.id);buttons.append(edit,del)}
+    actions.append(buttons);
+    tr.append(details,cat,node("td","",dateLabel(e.date)),node("td","",e.payer||""),node("td","amount",fmt(e.cents)),actions);rows.append(tr);
+  }
+  const filtered=q||category;$("emptyState").hidden=expenses.length!==0;
+  $("emptyState").querySelector("h3").textContent=filtered?"No matching expenses":"No expenses yet";
+  $("emptyState").querySelector("p").textContent=filtered?"Try a different search or category.":isOwner()?"From a coffee in Waikiki to your hotel stay, add your first expense to get started.":"New expenses will appear here when the owner adds them.";
+  $("emptyAdd").hidden=!!filtered||!isOwner();
+  $("expenseTable").hidden=expenses.length===0;
+  $("resultsCount").textContent=expenses.length+(filtered?" of "+trip.expenses.length:"")+" expense"+(expenses.length===1?"":"s");
+  $("resultsTotal").textContent=fmt(expenses.reduce((a,e)=>a+e.cents,0));
+}
+async function rpc(fn,payload){
+  const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),10000);
+  try{
+    const response=await fetch(config.url+"/rest/v1/rpc/"+fn,{method:"POST",headers:{"Content-Type":"application/json","apikey":config.key,...(config.key.startsWith("ey")?{"Authorization":"Bearer "+config.key}:{})},body:JSON.stringify(payload),cache:"no-store",referrerPolicy:"no-referrer",signal:controller.signal});
+    const json=await response.json().catch(()=>null);
+    if(!response.ok)throw Error(json?.message||("Cloud request failed ("+response.status+")."));
+    if(!json||typeof json!=="object")throw Error("Unexpected response from cloud storage.");
+    return json;
+  }finally{clearTimeout(timeout)}
+}
+function applyCloud(result){
+  if(!result||!["owner","viewer"].includes(result.role)||!Number.isSafeInteger(result.revision)||!validTrip(result.data))throw Error("This trip link is invalid or is no longer available.");
+  if(result.revision>=revision||role==="pending"){assign(result.data);revision=result.revision;role=result.role;}
+  connected=true;roomBlocked=false;syncStatus("live",role==="owner"?"Live sync":"Live view");notice(role==="viewer"?"You're viewing this trip live. Only the owner can edit expenses.":"");
+  render();
+}
+async function pull({initial=false}={}){
+  if(!room||pollInFlight||busy)return;
+  pollInFlight=true;
+  try{
+    const result=await rpc("island_trip_read",{p_id:room.id,p_token:room.access});
+    applyCloud(result);
+  }catch(e){connected=false;syncStatus("error","Sync offline");notice((initial?"Could not open shared trip: ":"Live updates paused: ")+e.message+" Retrying automatically.",true);if(initial){roomBlocked=true;updateControls()}}
+  finally{pollInFlight=false}
+}
+function startPolling(){clearInterval(timer);timer=setInterval(()=>{if(document.visibilityState==="visible")pull()},5000)}
+async function mutate(change){
+  if(!isOwner())throw Error("You do not have edit access.");
+  if(busy)throw Error("Please wait for the previous save to finish.");
+  busy=true;
+  try{
+    if(!room){const next=clone(trip);change(next);if(!validTrip(next))throw Error("Invalid expense data.");if(!store(STORE,next))throw Error("Could not save on this device.");assign(next);render();return}
+    // Use compare-and-swap to avoid overwriting changes made on another owner device.
+    const current=await rpc("island_trip_read",{p_id:room.id,p_token:room.access});
+    if(current.role!=="owner"||!validTrip(current.data))throw Error("Owner access required.");
+    const next=clone(current.data);change(next);if(!validTrip(next))throw Error("Invalid expense data.");
+    const result=await rpc("island_trip_write",{p_id:room.id,p_token:room.access,p_revision:current.revision,p_data:next});
+    applyCloud(result);
+  }catch(e){if(room){connected=false;syncStatus("error","Save failed");notice("Expense change was not confirmed. "+e.message,true)}throw e}
+  finally{busy=false}
+}
+function openExpense(id=null){
+  if(!isOwner())return;editId=id;const e=id?trip.expenses.find(x=>x.id===id):null;
+  $("expenseDialogTitle").textContent=e?"Edit expense":"Add expense";$("expenseAmount").value=e?(e.cents/100).toFixed(2):"";$("expenseDescription").value=e?.description||"";$("expenseCategory").value=e?.category||CATS[0].name;$("expenseDate").value=e?.date||today();$("expensePayer").value=e?.payer||name;$("expenseNotes").value=e?.notes||"";$("expenseError").textContent="";$("expenseDialog").showModal();$("expenseAmount").focus();
+}
+$("expenseForm").onsubmit=async ev=>{
+  ev.preventDefault();const button=$("saveExpense");button.disabled=true;$("expenseError").textContent="";const cents=Math.round(Number($("expenseAmount").value)*100),desc=$("expenseDescription").value.trim();
+  try{if(!Number.isSafeInteger(cents)||cents<=0||!desc)throw Error("Enter a valid amount and description.");
+    const id=editId||uuid(),original=editId?trip.expenses.find(x=>x.id===editId):null;
+    const e={id,cents,description:desc,category:$("expenseCategory").value,date:$("expenseDate").value,payer:$("expensePayer").value.trim(),notes:$("expenseNotes").value.trim(),created:original?.created||new Date().toISOString()};
+    if(!e.date)throw Error("Choose a valid date.");
+    await mutate(t=>{const index=t.expenses.findIndex(x=>x.id===id);if(editId){if(index<0)throw Error("This expense was deleted on another device.");if(["id","description","cents","date","category","payer","notes","created"].some(k=>t.expenses[index][k]!==original?.[k]))throw Error("This expense changed on another device. Close and reopen it to edit the latest version.");t.expenses[index]=e}else{if(index>=0)throw Error("This expense already exists.");t.expenses.push(e)}});
+    $("expenseDialog").close();toast(editId?"Expense updated":"Expense added");
+  }catch(e){$("expenseError").textContent=e.message}finally{button.disabled=false}
+};
+function openDelete(id){const e=trip.expenses.find(x=>x.id===id);if(!e)return;deleteId=id;$("deleteText").textContent="Remove “"+e.description+"” ("+fmt(e.cents)+") from this trip?";$("deleteError").textContent="";$("deleteDialog").showModal()}
+$("confirmDelete").onclick=async()=>{const b=$("confirmDelete");b.disabled=true;try{await mutate(t=>{t.expenses=t.expenses.filter(x=>x.id!==deleteId)});$("deleteDialog").close();toast("Expense deleted")}catch(e){$("deleteError").textContent=e.message}finally{b.disabled=false}};
+function openSettings(){if(!isOwner())return;$("settingsTitle").value=trip.title;$("settingsStart").value=trip.start||"";$("settingsEnd").value=trip.end||"";$("settingsBudget").value=trip.budget?(trip.budget/100).toFixed(2):"";$("settingsName").value=name;$("settingsError").textContent="";$("settingsDialog").showModal()}
+$("settingsForm").onsubmit=async ev=>{ev.preventDefault();const b=$("saveSettings");b.disabled=true;try{const title=$("settingsTitle").value.trim(),start=$("settingsStart").value,end=$("settingsEnd").value,budget=Math.round(Number($("settingsBudget").value||0)*100);if(!title||!Number.isSafeInteger(budget)||budget<0)throw Error("Enter a trip name and a valid budget.");if(start&&end&&start>end)throw Error("End date must be on or after start date.");await mutate(t=>Object.assign(t,{title,start,end,budget}));name=$("settingsName").value.trim();store(NAMESTORE,name);$("settingsDialog").close();toast("Trip details saved")}catch(e){$("settingsError").textContent=e.message}finally{b.disabled=false}};
+function shareURL(token,viewerToken){
+  const url=new URL(location.href);url.hash=new URLSearchParams({room:room.id,access:token,url:config.url,key:config.key,...(viewerToken?{viewer:viewerToken}:{})}).toString();url.search="";return url.href;
+}
+async function copy(text){try{await navigator.clipboard.writeText(text);toast("Link copied")}catch{toast("Select and copy the link manually")}}
+function linkBlock(title,description,link){
+  const block=node("div","share-block"),row=node("div","share-link"),input=node("input"),btn=node("button","button outline share-copy","Copy link");
+  input.type="text";input.readOnly=true;input.value=link;input.setAttribute("aria-label",title);input.onclick=()=>input.select();btn.onclick=()=>copy(link);row.append(input,btn);block.append(node("h3","",title),node("p","",description),row);return block;
+}
+function setupField(label,placeholder,type="text",value=""){const l=node("label","field",label),i=node("input");i.placeholder=placeholder;i.type=type;i.value=value;i.autocomplete="off";l.append(i);return [l,i]}
+async function activateCloud(url,key){
+  if(room)throw Error("A shared trip is already connected.");
+  if(!isOwner())throw Error("Only the owner can create a shared trip.");
+  config=validConfig(url.trim(),key.trim());
+  const pending=read(ROOMSTORE,null);
+  const r=pending?.pending&&validRoom(pending)&&pending.config?.url===config.url&&pending.config?.key===config.key?{id:pending.id,access:pending.access,viewer:pending.viewer,config}:{id:uuid(),access:secret(),viewer:secret(),config};
+  // Retain capability keys before sending; a lost network response can be recovered.
+  if(!store(ROOMSTORE,{...r,pending:true}))throw Error("Browser storage is unavailable. Enable storage to preserve your owner key.");
+  room=r;role="pending";roomBlocked=true;busy=true;updateControls();
+  try{let result;
+    try{result=await rpc("island_trip_create",{p_id:r.id,p_owner:r.access,p_viewer:r.viewer,p_data:trip})}
+    catch(e){try{result=await rpc("island_trip_read",{p_id:r.id,p_token:r.access})}catch{throw e}}
+    applyCloud(result);store(ROOMSTORE,r);startPolling();toast("Live trip created");
+  }catch(e){room=null;role="owner";roomBlocked=false;syncStatus("","On this device");render();throw e}
+  finally{busy=false}
+}
+function showShare(){
+  const box=$("shareContents");box.replaceChildren();$("shareError").textContent="";
+  if(room&&role==="pending"){box.append(node("p","share-message","Connecting to your shared trip…"));return}
+  if(room){
+    if(role==="viewer"){box.append(linkBlock("Read-only trip link","Anyone with this private link can view your expenses.",shareURL(room.access)));return}
+    if(room.viewer)box.append(linkBlock("Friends’ live link","Read-only. Send this link to friends to let them see expenses and totals as they update.",shareURL(room.viewer)));
+    else box.append(node("p","share-message","Your viewer link isn't stored on this device. Use the original owner device or the owner link that includes the viewer key."));
+    box.append(linkBlock("Your private owner link","Keep this secret. Anyone with it can edit the trip, so save it somewhere safe and never send it to friends.",shareURL(room.access,room.viewer)));
+    box.append(node("p","share-message","Live views refresh automatically every 5 seconds while the page is open and online. Links are bearer credentials: forward them only to people you trust."));
+    return;
+  }
+  box.append(node("p","share-message","Your trip is currently saved locally. Connect a Supabase project to publish a private, read-only live link for friends."));
+  const form=node("form","share-setup"),[urlLabel,url]=setupField("Supabase project URL","https://YOUR-PROJECT.supabase.co","url",config.url),[keyLabel,key]=setupField("Public publishable / anon key","sb_publishable_…","text",config.key),button=node("button","button primary","Enable live sharing");
+  url.required=key.required=true;button.type="submit";form.append(urlLabel,keyLabel,button);form.onsubmit=async ev=>{ev.preventDefault();button.disabled=true;$("shareError").textContent="";try{await activateCloud(url.value,key.value);showShare()}catch(e){$("shareError").textContent=e.message+" If you haven't set up the database, run schema.sql in the Supabase SQL Editor first."}finally{button.disabled=false}};
+  const help=node("p","share-message");help.append(document.createTextNode("First time? Create a free project in "),Object.assign(node("a","","Supabase"),{href:"https://supabase.com/dashboard",target:"_blank",rel:"noopener noreferrer"}),document.createTextNode(", then run the included schema.sql. See README.md for setup instructions. Do not use a service-role key."));
+  box.append(form,help);
+}
+$("shareBtn").onclick=()=>{showShare();$("shareDialog").showModal()};
+function exportCSV(){
+  const safe=v=>{let s=String(v??"");if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const rows=[["Date","Description","Category","Paid by","Amount (USD)","Notes"],...trip.expenses.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,e.description,e.category,e.payer,(e.cents/100).toFixed(2),e.notes])];
+  const blob=new Blob(["\ufeff"+rows.map(r=>r.map(safe).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=node("a");a.href=url;a.download="hawaii-trip-expenses.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("CSV exported");
+}
+document.querySelector(".brand").addEventListener("click",ev=>{ev.preventDefault();window.scrollTo({top:0,behavior:"smooth"})});
+for(const c of CATS){$("expenseCategory").append(new Option(c.name,c.name));$("categoryFilter").append(new Option(c.name,c.name))}
+for(const id of ["searchInput","categoryFilter","sortOrder"])$(id).addEventListener(id==="searchInput"?"input":"change",renderRows);
+for(const id of ["addBtn","addBtn2","emptyAdd"])$(id).onclick=()=>openExpense();
+for(const id of ["settingsBtn","heroSettings","budgetBtn"])$(id).onclick=openSettings;
+for(const button of document.querySelectorAll("[data-close]"))button.onclick=()=>$(button.dataset.close).close();
+$("exportBtn").onclick=exportCSV;
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")pull()});window.addEventListener("online",()=>pull());
+(async function init(){
+  if(!validTrip(trip))trip=emptyTrip();
+  const params=new URLSearchParams(location.hash.slice(1));let incoming=null;let fromLink=false;
+  try{
+    if(params.has("room")||params.has("access")){
+      fromLink=true;incoming={id:params.get("room"),access:params.get("access"),viewer:params.get("viewer")||undefined,config:validConfig(params.get("url")||config.url,params.get("key")||config.key)};
+      if(!validRoom(incoming)||incoming.viewer&&!/^[0-9a-f]{64}$/.test(incoming.viewer))throw Error("Invalid shared link.");
+    }else{incoming=read(ROOMSTORE,null);if(incoming){if(!validRoom(incoming))throw Error("Stored trip link is invalid.");incoming.config=validConfig(incoming.config.url,incoming.config.key)}}
+    if(incoming){room=incoming;config=room.config;role="pending";roomBlocked=true;assign(emptyTrip());syncStatus("","Connecting");render();await pull({initial:true});if(connected&&role==="owner"){room={id:room.id,access:room.access,viewer:room.viewer,config:room.config};const saved=store(ROOMSTORE,room);if(fromLink&&saved)history.replaceState(null,"",location.pathname+location.search)}else if(incoming.pending&&!fromLink){room=null;role="owner";roomBlocked=false;assign(read(STORE,emptyTrip()));syncStatus("","On this device");notice("Cloud setup is incomplete. Open Share trip to retry.");render();return}startPolling();return}
+  }catch(e){roomBlocked=true;role="pending";assign(emptyTrip());notice(e.message,true);syncStatus("error","Invalid link")}
+  render();
+})();
