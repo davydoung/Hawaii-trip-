@@ -25,3 +25,7 @@ Run `node tests/app.test.cjs` to exercise local persistence, mocked cloud connec
 ## Payer summary
 
 The Paid by summary groups recorded expenses by person, ignores letter-case and extra spaces when matching names, shows each person's total, expense count and share of spending, and lists expenses without a payer under Not specified. Tap a person to filter matching transactions, or export the contribution summary as CSV. Amounts reflect actual payments, not split balances or debt.
+
+## Equal expense split
+
+The Split expenses card divides all trip spending equally among the selected participants (by default all named payers). Edit people to include someone who paid nothing, or to exclude a payer who should be reimbursed but isn't sharing the costs. Balances and suggested transfers use integer cents, assign remainder cents deterministically, and are recalculated after every edit. Expenses with an unspecified payer block final balances until assigned. The CSV export includes balances and suggested payments; the app never initiates money transfers. Saved participants are part of the same cloud trip and are shared with read-only viewers.

@@ -35,7 +35,7 @@ function validConfig(url,key){
   return {url:u.origin,key};
 }
 function validTrip(t){
-  return t&&typeof t.title==="string"&&Array.isArray(t.expenses)&&Number.isSafeInteger(t.budget)&&t.budget>=0&&t.expenses.every(e=>typeof e.id==="string"&&typeof e.description==="string"&&Number.isSafeInteger(e.cents)&&e.cents>0&&typeof e.date==="string"&&CATS.some(c=>c.name===e.category));
+  return t&&typeof t.title==="string"&&Array.isArray(t.expenses)&&Number.isSafeInteger(t.budget)&&t.budget>=0&&(t.splitMembers===undefined||(Array.isArray(t.splitMembers)&&t.splitMembers.length<=100&&t.splitMembers.every(x=>typeof x==="string"&&x.trim().length>0&&x.length<=80)))&&t.expenses.every(e=>typeof e.id==="string"&&typeof e.description==="string"&&Number.isSafeInteger(e.cents)&&e.cents>0&&typeof e.date==="string"&&CATS.some(c=>c.name===e.category));
 }
 function validRoom(r){return r&&/^[0-9a-f-]{36}$/i.test(r.id)&&/^[0-9a-f]{64}$/.test(r.access)}
 function notice(message="",error=false){$("notice").hidden=!message;$("notice").textContent=message;$("notice").classList.toggle("error",error)}
@@ -45,7 +45,7 @@ function isOwner(){return (!room||role==="owner")&&!roomBlocked;}
 function syncStatus(status,label){$("syncBadge").className="status "+status;$("syncBadge").querySelector("span").textContent=label;$("footerStatus").textContent=room?(connected?"Cloud sync · Updates every 5 seconds":"Cloud sync · Reconnecting"):"Stored on this device · Enable sharing when ready"}
 function assign(t){if(!validTrip(t))throw Error("The trip data is invalid.");trip=t;}
 function updateControls(){
-  for(const id of ["addBtn","addBtn2","emptyAdd","settingsBtn","heroSettings","budgetBtn"])$(id).hidden=!isOwner();
+  for(const id of ["addBtn","addBtn2","emptyAdd","settingsBtn","heroSettings","budgetBtn","editSplitBtn"])$(id).hidden=!isOwner();
   $("shareBtn").hidden=false;
   $("shareBtn").querySelector("span").textContent=(!room||role==="pending")?"Connect trip":isOwner()?"Share trip":"View link";
   $("shareBtn").setAttribute("aria-label",(!room||role==="pending")?"Connect trip":isOwner()?"Share trip":"View link");
@@ -86,6 +86,83 @@ function renderPayers(total){
     list.append(btn);
   }
 }
+// Equal split in integer cents. The owner can explicitly choose participants;
+// absent that choice, all named payers are automatically included.
+function calculateSplit(data=trip){
+  const groups=payerGroups(data.expenses),known=groups.filter(g=>g.key!=="u:"),byPayer=new Map(known.map(g=>[g.key,g]));
+  const total=groups.reduce((sum,g)=>sum+g.cents,0),unknown=groups.find(g=>g.key==="u:")?.cents||0;
+  const automatic=!Array.isArray(data.splitMembers),members=new Map();
+  for(const raw of automatic?known.map(g=>g.name):data.splitMembers){
+    const key=payerKey(raw);if(key!=="u:"&&!members.has(key))members.set(key,byPayer.get(key)?.name||payerDisplay(raw));
+  }
+  const names=[...members].map(([key,name])=>({key,name})).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
+  const count=names.length,base=count?Math.floor(total/count):0,remainder=count?total%count:0;
+  const rows=names.map((p,i)=>{const share=base+(i<remainder?1:0),paid=byPayer.get(p.key)?.cents||0;return {...p,participant:true,paid,share,balance:paid-share}});
+  for(const g of known)if(!members.has(g.key))rows.push({key:g.key,name:g.name,participant:false,paid:g.cents,share:0,balance:g.cents});
+  const payments=[];
+  if(count>0&&unknown===0){
+    const ordered=(x,y)=>y.remaining-x.remaining||(x.key<y.key?-1:x.key>y.key?1:0);
+    const debtors=rows.filter(x=>x.balance<0).map(x=>({...x,remaining:-x.balance})).sort(ordered);
+    const creditors=rows.filter(x=>x.balance>0).map(x=>({...x,remaining:x.balance})).sort(ordered);
+    let i=0,j=0;
+    while(i<debtors.length&&j<creditors.length){
+      const cents=Math.min(debtors[i].remaining,creditors[j].remaining);
+      if(cents>0)payments.push({from:debtors[i].name,to:creditors[j].name,cents});
+      debtors[i].remaining-=cents;creditors[j].remaining-=cents;
+      if(!debtors[i].remaining)i++;if(!creditors[j].remaining)j++;
+    }
+  }
+  return {total,unknown,automatic,count,base,remainder,names,rows,payments};
+}
+function renderSplit(){
+  const split=calculateSplit(),{total,unknown,automatic,count,base,remainder,rows,payments}=split;
+  $("splitTotal").textContent=fmt(total);$("splitCount").textContent=String(count);
+  $("splitShare").textContent=count?(remainder?fmt(base)+"–"+fmt(base+1):fmt(base)):"—";
+  $("splitMode").textContent=automatic?(isOwner()?"Automatically includes everyone with a recorded payment. Edit people to include others.":"Automatically includes everyone with a recorded payment."):"Equal split among the selected names.";
+  $("splitEmpty").hidden=count>0;$("splitResults").hidden=count===0;
+  $("exportSplitBtn").disabled=count===0;
+  const warnings=[];
+  if(unknown>0)warnings.push(fmt(unknown)+" has no payer specified. Assign those expenses to people before calculating final balances and reimbursements.");
+  if(rows.some(p=>!p.participant))warnings.push("People who paid but are not splitting the expenses are reimbursed for the amount they paid.");
+  if(remainder)warnings.push("To divide the exact cents, "+remainder+" participant"+(remainder===1?" pays":"s pay")+" one cent more.");
+  $("splitWarning").hidden=warnings.length===0;$("splitWarning").textContent=warnings.join(" ");
+  const list=$("splitRows");list.replaceChildren();
+  for(const p of rows){
+    const row=node("div","split-row"),who=node("div","split-who"),avatar=node("span","payer-avatar",p.name.split(" ").map(w=>w[0]).slice(0,2).join("").toUpperCase()),identity=node("div","split-identity");
+    identity.append(node("strong","",p.name),node("span","",p.participant?"Participant":"Not splitting"));who.append(avatar,identity);
+    const cell=(label,value,cls="")=>{const x=node("div","split-cell"+(cls?" "+cls:""));x.append(node("span","split-mobile-label",label),node("strong","",value));return x};
+    const balance=unknown?"Pending":p.balance<0?"Owes "+fmt(-p.balance):p.balance>0?"Receives "+fmt(p.balance):"Even";
+    row.append(who,cell("Paid",fmt(p.paid)),cell("Share",fmt(p.share)),cell("Balance",balance,unknown?"":p.balance<0?"split-owes":p.balance>0?"split-receives":"split-even"));
+    list.append(row);
+  }
+  const suggest=$("splitSettlements");suggest.replaceChildren();
+  if(!count||unknown)suggest.append(node("p","settle-muted","Assign every payment to its payer before settling."));
+  else if(!total)suggest.append(node("p","settle-muted","No expenses to settle yet."));
+  else if(!payments.length)suggest.append(node("p","settle-muted","Everyone is even. No reimbursements are needed."));
+  else {for(const p of payments){
+    const row=node("div","settle-row"),names=node("span","settle-names");
+    names.append(node("strong","",p.from),node("span","settle-arrow"," → "),node("strong","",p.to));
+    row.append(names,node("strong","settle-amount",fmt(p.cents)));suggest.append(row);
+  }suggest.append(node("p","settle-muted","Suggested transfers only. No money is moved."))}
+}
+function openSplit(){
+  if(!isOwner())return;const split=calculateSplit();$("splitPeopleInput").value=split.names.map(p=>p.name).join("\n");$("splitError").textContent="";$("splitDialog").showModal();
+}
+$("editSplitBtn").onclick=openSplit;
+$("splitForm").onsubmit=async ev=>{
+  ev.preventDefault();const btn=$("saveSplit");btn.disabled=true;
+  try{
+    const raw=$("splitPeopleInput").value.split(/\r?\n/).map(payerDisplay).filter(Boolean),map=new Map();
+    for(const n of raw){if(n.length>80)throw Error("Each name must be 80 characters or fewer.");if(!map.has(payerKey(n)))map.set(payerKey(n),n)}
+    const members=[...map.values()];
+    if(!members.length||members.length>100)throw Error("Enter between 1 and 100 people, one name per line.");
+    await mutate(t=>{t.splitMembers=members});$("splitDialog").close();toast("Split participants saved");
+  }catch(e){$("splitError").textContent=e.message}finally{btn.disabled=false}
+};
+$("useAllPayers").onclick=async()=>{
+  const btn=$("useAllPayers");btn.disabled=true;
+  try{await mutate(t=>{delete t.splitMembers});$("splitDialog").close();toast("Using all recorded payers")}catch(e){$("splitError").textContent=e.message}finally{btn.disabled=false}
+};
 function render(){
   $("tripTitle").textContent=trip.title||"Hawaii trip";
   $("tripDates").textContent=trip.start||trip.end?[dateLabel(trip.start),dateLabel(trip.end)].filter(Boolean).join(" – ")+" · Hawaii, USA":"Track every adventure, one expense at a time.";
@@ -106,7 +183,7 @@ function render(){
   const chart=$("dailyChart");chart.replaceChildren();
   if(!days)chart.append(node("div","chart-empty","Your spending by date will appear here."));
   else{const bars=node("div","bars"),last=dates.slice(-7),max=Math.max(...last.map(d=>byDay[d]));for(const d of last){const col=node("div","bar-column"),track=node("div","bar-track"),fill=node("div","bar-fill");fill.style.height=byDay[d]/max*100+"%";track.append(fill);col.title=dateLabel(d)+": "+fmt(byDay[d]);col.append(node("span","bar-value",compact(byDay[d])),track,node("span","bar-label",dateLabel(d,true)));bars.append(col)}chart.append(bars)}
-  $("expenseBadge").textContent=count;renderPayers(total);updateControls();renderRows();
+  $("expenseBadge").textContent=count;renderPayers(total);renderSplit();updateControls();renderRows();
 }
 function renderRows(){
   const q=$("searchInput").value.trim().toLowerCase(),category=$("categoryFilter").value,payer=$("payerFilter").value,sort=$("sortOrder").value;
@@ -197,7 +274,7 @@ function shareURL(token,viewerToken){
 function localImportCandidate(){
   if(!room||read(IMPORTSTORE+room.id,false))return null;
   const t=read(STORE,null);
-  return validTrip(t)&&(t.expenses.length||t.budget||t.start||t.end||t.title!=="Hawaii trip")?t:null;
+  return validTrip(t)&&(t.expenses.length||t.budget||t.start||t.end||t.title!=="Hawaii trip"||Array.isArray(t.splitMembers))?t:null;
 }
 async function importLocalExpenses(){
   const source=localImportCandidate();if(!source)throw Error("No local expenses to import.");
@@ -205,7 +282,7 @@ async function importLocalExpenses(){
     const cloudWasEmpty=t.expenses.length===0&&t.budget===0&&!t.start&&!t.end&&t.title==="Hawaii trip";
     const ids=new Set(t.expenses.map(e=>e.id));
     for(const e of source.expenses)if(!ids.has(e.id)){t.expenses.push(clone(e));ids.add(e.id)}
-    if(cloudWasEmpty){t.title=source.title;t.budget=source.budget;t.start=source.start||"";t.end=source.end||""}
+    if(cloudWasEmpty){t.title=source.title;t.budget=source.budget;t.start=source.start||"";t.end=source.end||"";if(t.splitMembers===undefined&&Array.isArray(source.splitMembers))t.splitMembers=clone(source.splitMembers)}
   });
   store(IMPORTSTORE+room.id,true);notice("");render();toast("Local expenses imported");
 }
@@ -271,6 +348,16 @@ function exportPayerCSV(){
   const rows=[["Paid by","Expenses","Amount paid (USD)","Share of total (%)"],...groups.map(g=>[g.name,g.count,(g.cents/100).toFixed(2),total?(g.cents/total*100).toFixed(2):"0.00"]),["TOTAL",trip.expenses.length,(total/100).toFixed(2),total?"100.00":"0.00"]];
   downloadCSV("hawaii-trip-payer-summary.csv",rows);
 }
+function exportSplitCSV(){
+  const s=calculateSplit();
+  const dollars=c=>(c/100).toFixed(2);
+  const rows=[["Person","Splitting?","Already paid (USD)","Fair share (USD)","Owes (USD)","Receives (USD)"],
+    ...s.rows.map(p=>[p.name,p.participant?"Yes":"No",dollars(p.paid),dollars(p.share),s.unknown?"":dollars(Math.max(0,-p.balance)),s.unknown?"":dollars(Math.max(0,p.balance))])];
+  if(s.unknown)rows.push(["Missing payer",dollars(s.unknown),"Final settlement pending"]);
+  else if(s.payments.length){rows.push([],["Suggested payment from","To","Amount (USD)"],...s.payments.map(p=>[p.from,p.to,dollars(p.cents)]))}
+  downloadCSV("hawaii-trip-split.csv",rows);
+}
+$("exportSplitBtn").onclick=exportSplitCSV;
 document.querySelector(".brand").addEventListener("click",ev=>{ev.preventDefault();window.scrollTo({top:0,behavior:"smooth"})});
 for(const c of CATS){$("expenseCategory").append(new Option(c.name,c.name));$("categoryFilter").append(new Option(c.name,c.name))}
 for(const id of ["searchInput","categoryFilter","payerFilter","sortOrder"])$(id).addEventListener(id==="searchInput"?"input":"change",renderRows);

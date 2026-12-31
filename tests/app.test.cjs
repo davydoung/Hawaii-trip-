@@ -59,6 +59,33 @@ function makeEnv(hash='',oldStore=new Map()){
  summary.element('payerFilter').value='u:';summary.run("renderRows()");
  assert.equal(summary.element('resultsTotal').textContent,'$20.00');
  assert.equal(summary.element('payerHint').hidden,false);
+ // Equal split: include a participant who paid nothing, reimburse only the difference.
+ const splitter=makeEnv();
+ await splitter.run("mutate(t=>{t.splitMembers=['Davy','Anna','Jessica'];t.expenses=[{id:uuid(),description:'Hotel',cents:20000,category:'Accommodation',date:'2027-01-10',payer:'Davy'},{id:uuid(),description:'Food',cents:10000,category:'Food & drinks',date:'2027-01-10',payer:'Anna'}]})");
+ let split=JSON.parse(splitter.run("JSON.stringify(calculateSplit())"));
+ assert.equal(split.total,30000);assert.equal(split.count,3);assert.equal(split.base,10000);
+ assert.deepEqual(split.rows.map(x=>[x.name,x.paid,x.share,x.balance]),[['Anna',10000,10000,0],['Davy',20000,10000,10000],['Jessica',0,10000,-10000]]);
+ assert.deepEqual(split.payments,[{from:'Jessica',to:'Davy',cents:10000}]);
+ assert.equal(splitter.element('splitShare').textContent,'$100.00');
+ await splitter.run("mutate(t=>{t.expenses[0].cents=10001;t.expenses[1].cents=1})");
+ split=JSON.parse(splitter.run("JSON.stringify(calculateSplit())"));
+ assert.equal(split.rows.reduce((sum,x)=>sum+x.share,0),10002);
+ await splitter.run("mutate(t=>{t.expenses[0].cents=10000;t.expenses[1].cents=2;t.expenses[1].payer=''})");
+ split=JSON.parse(splitter.run("JSON.stringify(calculateSplit())"));
+ assert.equal(split.unknown,2);assert.equal(split.payments.length,0);assert.equal(splitter.element('splitWarning').hidden,false);
+ await splitter.run("mutate(t=>{t.expenses[1].payer='Anna';t.expenses[1].cents=1;t.splitMembers=['Davy','Jessica','Anna']})");
+ split=JSON.parse(splitter.run("JSON.stringify(calculateSplit())"));
+ assert.deepEqual(split.rows.map(x=>x.share),[3334,3334,3333]);
+ assert.equal(split.rows.reduce((sum,x)=>sum+x.balance,0),0);
+ assert.equal(split.payments.reduce((sum,p)=>sum+p.cents,0),split.rows.filter(x=>x.balance>0).reduce((sum,x)=>sum+x.balance,0));
+ await splitter.run("mutate(t=>{t.splitMembers=['Anna','Jessica'];t.expenses[0].cents=10000;t.expenses[1].cents=10000})");
+ split=JSON.parse(splitter.run("JSON.stringify(calculateSplit())"));
+ assert.equal(split.rows.find(x=>x.name==='Davy').participant,false);assert.equal(split.rows.find(x=>x.name==='Davy').balance,10000);
+ assert.deepEqual(split.payments,[{from:'Jessica',to:'Davy',cents:10000}]);
+ const reloadSplit=makeEnv('',splitter.oldStore);assert.equal(reloadSplit.element('splitCount').textContent,'2');
+ await owner.run("mutate(t=>{t.splitMembers=['Davy','Anna','Sophie']})");
+ await friend.run("pull()");assert.equal(friend.element('splitCount').textContent,'3');assert.equal(friend.element('editSplitBtn').hidden,true);
+ console.log('PASS: equal shares, zero-paid participant, exact penny allocation, external payer, missing payer guard, local persistence, cross-device member sync, viewer read-only.');
  console.log('PASS: payer groups, exact cents, missing payer, and payer filtering.');
  console.log('PASS: local mutation and persistence, cent-based budget, mocked cloud connect/import/read/write, second owner device, owner/viewer separation, viewer refresh, deletion, and secret-key rejection.');
 })().catch(e=>{console.error(e);process.exitCode=1})
