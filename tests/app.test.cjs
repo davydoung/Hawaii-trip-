@@ -47,5 +47,18 @@ function makeEnv(hash='',oldStore=new Map()){
  await owner.run("mutate(t=>{t.expenses=[]})");
  await friend.run("pull()");assert.equal(friend.element('totalSpent').textContent,'$0.00');
  assert.throws(()=>owner.run("validConfig('https://demo.supabase.co','sb_secret_OOPS')"),/secret/);
+ // Payer groups combine whitespace/case variations, preserve unnamed payments, and filter the ledger.
+ const summary=makeEnv();
+ await summary.run("mutate(t=>{t.expenses=[{id:uuid(),description:'Dinner',cents:8250,category:'Food & drinks',date:'2027-01-10',payer:'Davy',notes:''},{id:uuid(),description:'Snacks',cents:1750,category:'Food & drinks',date:'2027-01-10',payer:'  davy  ',notes:''},{id:uuid(),description:'Car',cents:21000,category:'Transportation',date:'2027-01-11',payer:'Anna',notes:''},{id:uuid(),description:'Parking',cents:2000,category:'Transportation',date:'2027-01-11',payer:' ',notes:''}]})");
+ const groups=JSON.parse(summary.run('JSON.stringify(payerGroups())'));
+ assert.deepEqual(groups.map(g=>[g.name,g.cents,g.count]),[['Anna',21000,1],['Davy',10000,2],['Not specified',2000,1]]);
+ assert.equal(summary.element('payerTotal').textContent,'$330.00');assert.equal(summary.element('payerCount').textContent,'2');
+ assert.equal(summary.element('payerList').children.length,3);
+ summary.element('payerFilter').value='p:davy';summary.run("renderRows()");
+ assert.equal(summary.element('resultsTotal').textContent,'$100.00');assert.equal(summary.element('resultsCount').textContent,'2 of 4 expenses');
+ summary.element('payerFilter').value='u:';summary.run("renderRows()");
+ assert.equal(summary.element('resultsTotal').textContent,'$20.00');
+ assert.equal(summary.element('payerHint').hidden,false);
+ console.log('PASS: payer groups, exact cents, missing payer, and payer filtering.');
  console.log('PASS: local mutation and persistence, cent-based budget, mocked cloud connect/import/read/write, second owner device, owner/viewer separation, viewer refresh, deletion, and secret-key rejection.');
 })().catch(e=>{console.error(e);process.exitCode=1})

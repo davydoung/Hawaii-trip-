@@ -21,3 +21,7 @@ The base website works in local mode until a private trip link is connected. The
 ## Test
 
 Run `node tests/app.test.cjs` to exercise local persistence, mocked cloud connect/import, multiple owner devices, read-only friend access, and polling. The database RPC permissions and stale-write behavior were also tested in the dedicated project.
+
+## Payer summary
+
+The Paid by summary groups recorded expenses by person, ignores letter-case and extra spaces when matching names, shows each person's total, expense count and share of spending, and lists expenses without a payer under Not specified. Tap a person to filter matching transactions, or export the contribution summary as CSV. Amounts reflect actual payments, not split balances or debt.

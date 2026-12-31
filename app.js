@@ -50,6 +50,42 @@ function updateControls(){
   $("shareBtn").querySelector("span").textContent=(!room||role==="pending")?"Connect trip":isOwner()?"Share trip":"View link";
   $("shareBtn").setAttribute("aria-label",(!room||role==="pending")?"Connect trip":isOwner()?"Share trip":"View link");
 }
+function payerDisplay(value){return typeof value==="string"?value.trim().replace(/\s+/g," "):""}
+function payerKey(value){const name=payerDisplay(value);return name?"p:"+name.normalize("NFKC").toLocaleLowerCase("en-US"):"u:"}
+function payerGroups(expenses=trip.expenses){
+  const groups=new Map();
+  for(const e of expenses){
+    const key=payerKey(e.payer);
+    if(!groups.has(key))groups.set(key,{key,name:payerDisplay(e.payer)||"Not specified",cents:0,count:0});
+    const g=groups.get(key);g.cents+=e.cents;g.count++;
+  }
+  return [...groups.values()].sort((a,b)=>(a.key==="u:")-(b.key==="u:")||b.cents-a.cents||a.name.localeCompare(b.name));
+}
+function renderPayers(total){
+  const groups=payerGroups(), named=groups.filter(g=>g.key!=="u:"),unknown=groups.find(g=>g.key==="u:");
+  $("payerTotal").textContent=fmt(total);
+  $("payerCount").textContent=String(named.length);
+  $("payerEmpty").hidden=groups.length>0;
+  $("payerHint").hidden=!unknown;
+  $("payerHint").textContent=unknown?fmt(unknown.cents)+" across "+unknown.count+" expense"+(unknown.count===1?"":"s")+" has no payer specified. Edit those expenses to assign a person.":"";
+  const list=$("payerList");list.replaceChildren();
+  const selected=$("payerFilter").value;
+  $("payerFilter").replaceChildren(new Option("All payers",""),...groups.map(g=>new Option(g.name,g.key)));
+  $("payerFilter").value=groups.some(g=>g.key===selected)?selected:"";
+  $("payerNames").replaceChildren(...named.map(g=>{const o=node("option");o.value=g.name;return o}));
+  for(const g of groups){
+    const share=total?g.cents/total*100:0;
+    const btn=node("button","payer-row");btn.type="button";btn.setAttribute("aria-label","Show expenses paid by "+g.name);
+    const avatar=node("span","payer-avatar"+(g.key==="u:"?" unknown":""),g.key==="u:"?"?":g.name.split(" ").map(w=>w[0]).slice(0,2).join("").toUpperCase());
+    const who=node("div","payer-who"),name=node("strong","payer-name",g.name),detail=node("span","payer-detail",g.count+" expense"+(g.count===1?"":"s"));
+    who.append(name,detail);
+    const track=node("div","payer-track"),fill=node("div","payer-fill"+(g.key==="u:"?" unknown":""));fill.style.width=Math.max(0,Math.min(100,share))+"%";track.append(fill);
+    const stats=node("div","payer-stats");stats.append(node("strong","payer-amount",fmt(g.cents)),node("span","payer-percent",(Math.round(share*10)/10).toFixed(1)+"% of total"));
+    btn.append(avatar,who,track,stats,node("span","payer-arrow","›"));
+    btn.onclick=()=>{$("payerFilter").value=g.key;$("categoryFilter").value="";$("searchInput").value="";renderRows();if($("ledgerSection").scrollIntoView)$("ledgerSection").scrollIntoView({behavior:"smooth",block:"start"});};
+    list.append(btn);
+  }
+}
 function render(){
   $("tripTitle").textContent=trip.title||"Hawaii trip";
   $("tripDates").textContent=trip.start||trip.end?[dateLabel(trip.start),dateLabel(trip.end)].filter(Boolean).join(" – ")+" · Hawaii, USA":"Track every adventure, one expense at a time.";
@@ -70,11 +106,11 @@ function render(){
   const chart=$("dailyChart");chart.replaceChildren();
   if(!days)chart.append(node("div","chart-empty","Your spending by date will appear here."));
   else{const bars=node("div","bars"),last=dates.slice(-7),max=Math.max(...last.map(d=>byDay[d]));for(const d of last){const col=node("div","bar-column"),track=node("div","bar-track"),fill=node("div","bar-fill");fill.style.height=byDay[d]/max*100+"%";track.append(fill);col.title=dateLabel(d)+": "+fmt(byDay[d]);col.append(node("span","bar-value",compact(byDay[d])),track,node("span","bar-label",dateLabel(d,true)));bars.append(col)}chart.append(bars)}
-  $("expenseBadge").textContent=count;updateControls();renderRows();
+  $("expenseBadge").textContent=count;renderPayers(total);updateControls();renderRows();
 }
 function renderRows(){
-  const q=$("searchInput").value.trim().toLowerCase(),category=$("categoryFilter").value,sort=$("sortOrder").value;
-  let expenses=trip.expenses.filter(e=>(!category||e.category===category)&&(!q||[e.description,e.category,e.payer,e.notes,e.date].join(" ").toLowerCase().includes(q)));
+  const q=$("searchInput").value.trim().toLowerCase(),category=$("categoryFilter").value,payer=$("payerFilter").value,sort=$("sortOrder").value;
+  let expenses=trip.expenses.filter(e=>(!category||e.category===category)&&(!payer||payerKey(e.payer)===payer)&&(!q||[e.description,e.category,e.payer,e.notes,e.date].join(" ").toLowerCase().includes(q)));
   const recent=(a,b)=>b.date.localeCompare(a.date)||String(b.created||"").localeCompare(String(a.created||""));
   expenses.sort(sort==="oldest"?(a,b)=>-recent(a,b):sort==="high"?(a,b)=>b.cents-a.cents||recent(a,b):sort==="low"?(a,b)=>a.cents-b.cents||recent(a,b):recent);
   const rows=$("expenseRows");rows.replaceChildren();
@@ -86,9 +122,9 @@ function renderRows(){
     actions.append(buttons);
     tr.append(details,cat,node("td","",dateLabel(e.date)),node("td","",e.payer||""),node("td","amount",fmt(e.cents)),actions);rows.append(tr);
   }
-  const filtered=q||category;$("emptyState").hidden=expenses.length!==0;
+  const filtered=q||category||payer;$("emptyState").hidden=expenses.length!==0;
   $("emptyState").querySelector("h3").textContent=filtered?"No matching expenses":"No expenses yet";
-  $("emptyState").querySelector("p").textContent=filtered?"Try a different search or category.":isOwner()?"From a coffee in Waikiki to your hotel stay, add your first expense to get started.":"New expenses will appear here when the owner adds them.";
+  $("emptyState").querySelector("p").textContent=filtered?"Try a different search, category or payer.":isOwner()?"From a coffee in Waikiki to your hotel stay, add your first expense to get started.":"New expenses will appear here when the owner adds them.";
   $("emptyAdd").hidden=!!filtered||!isOwner();
   $("expenseTable").hidden=expenses.length===0;
   $("resultsCount").textContent=expenses.length+(filtered?" of "+trip.expenses.length:"")+" expense"+(expenses.length===1?"":"s");
@@ -222,18 +258,27 @@ function showShare(){
   box.append(form,node("p","share-message","After connecting, use Import saved expenses if this device already has spending recorded. Never paste or share the owner link with friends."));
 }
 $("shareBtn").onclick=()=>{showShare();$("shareDialog").showModal()};
-function exportCSV(){
+function downloadCSV(filename,rows){
   const safe=v=>{let s=String(v??"");if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const blob=new Blob(["\ufeff"+rows.map(r=>r.map(safe).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=node("a");a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("CSV exported");
+}
+function exportCSV(){
   const rows=[["Date","Description","Category","Paid by","Amount (USD)","Notes"],...trip.expenses.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,e.description,e.category,e.payer,(e.cents/100).toFixed(2),e.notes])];
-  const blob=new Blob(["\ufeff"+rows.map(r=>r.map(safe).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=node("a");a.href=url;a.download="hawaii-trip-expenses.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("CSV exported");
+  downloadCSV("hawaii-trip-expenses.csv",rows);
+}
+function exportPayerCSV(){
+  const groups=payerGroups(),total=groups.reduce((s,g)=>s+g.cents,0);
+  const rows=[["Paid by","Expenses","Amount paid (USD)","Share of total (%)"],...groups.map(g=>[g.name,g.count,(g.cents/100).toFixed(2),total?(g.cents/total*100).toFixed(2):"0.00"]),["TOTAL",trip.expenses.length,(total/100).toFixed(2),total?"100.00":"0.00"]];
+  downloadCSV("hawaii-trip-payer-summary.csv",rows);
 }
 document.querySelector(".brand").addEventListener("click",ev=>{ev.preventDefault();window.scrollTo({top:0,behavior:"smooth"})});
 for(const c of CATS){$("expenseCategory").append(new Option(c.name,c.name));$("categoryFilter").append(new Option(c.name,c.name))}
-for(const id of ["searchInput","categoryFilter","sortOrder"])$(id).addEventListener(id==="searchInput"?"input":"change",renderRows);
+for(const id of ["searchInput","categoryFilter","payerFilter","sortOrder"])$(id).addEventListener(id==="searchInput"?"input":"change",renderRows);
 for(const id of ["addBtn","addBtn2","emptyAdd"])$(id).onclick=()=>openExpense();
 for(const id of ["settingsBtn","heroSettings","budgetBtn"])$(id).onclick=openSettings;
 for(const button of document.querySelectorAll("[data-close]"))button.onclick=()=>$(button.dataset.close).close();
 $("exportBtn").onclick=exportCSV;
+$("exportPayerBtn").onclick=exportPayerCSV;
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")pull()});window.addEventListener("online",()=>pull());
 (async function init(){
   if(!validTrip(trip))trip=emptyTrip();
