@@ -2,7 +2,7 @@ const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("nod
 const source=["places.js","photo-coordinates.js","photo-gps.js","gallery.js"].map(p=>fs.readFileSync(require("node:path").join(__dirname,"../"+p),"utf8")).join("\n"), nodes=new Map();
 class Element{
   constructor(tag="",cls="",content=""){this.tag=tag;this.className=cls;this.textContent=content;this.children=[];this.value="";this.style={};this.hidden=false;this.open=false;this.classList={toggle(){}}}
-  append(...x){this.children.push(...x)} replaceChildren(...x){this.children=x} setAttribute(){} addEventListener(type,fn){this["on"+type]=fn} click(){this.clicked=true} showModal(){this.open=true} close(){this.open=false}
+  append(...x){this.children.push(...x)} replaceChildren(...x){this.children=x} setAttribute(){} addEventListener(type,fn){this["on"+type]=fn} click(){this.clicked=true} showModal(){this.open=true} close(){if(this.open){this.open=false;this.onclose?.()}}
 }
 const $=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)};
 const id="00000000-0000-4000-8000-000000000001",token="a".repeat(64),origin="https://example.supabase.co",path=n=>id+"/cGxhY2U/00000000-0000-4000-8000-"+String(n).padStart(12,"0")+".jpg";
@@ -30,8 +30,24 @@ const run=expr=>vm.runInContext(expr,ctx);
   assert.equal(run("galleryGroups()[1].photos[0].path"),path(2));
   assert.equal(run('galleryPlaceKey("  Waikiki   BEACH ")'),"waikiki beach");
   assert.equal(run('galleryVerifiedURL("https://evil.example/image",galleryContext())'),"");
-  await run("galleryOpenPhoto(galleryState.photos[0].path)");
+  await run("galleryOpenPhoto(galleryViewerSequence()[0].path)");
   assert.equal($("photoViewDialog").open,true);assert.equal($("removePhotoBtn").hidden,false);
+  assert.equal($("photoViewCounter").textContent,"1 / 3");assert.equal($("photoPrevBtn").disabled,true);assert.equal($("photoNextBtn").disabled,false);
+  // One-finger horizontal swipes browse photos; vertical movement and pinch do not.
+  const surface=$("photoViewSurface"),swipe=(dx,dy)=>{surface.ontouchstart({touches:[{identifier:1,clientX:200,clientY:100}]});surface.ontouchend({changedTouches:[{identifier:1,clientX:200+dx,clientY:100+dy}]})};
+  swipe(-100,5);assert.equal($("photoViewCounter").textContent,"2 / 3");
+  swipe(-15,120);assert.equal($("photoViewCounter").textContent,"2 / 3");
+  swipe(110,0);assert.equal($("photoViewCounter").textContent,"1 / 3");
+  await $("photoNextBtn").onclick();assert.equal($("photoViewCounter").textContent,"2 / 3");
+  $("photoViewDialog").onkeydown({key:"ArrowRight",preventDefault(){}});assert.equal($("photoViewCounter").textContent,"3 / 3");assert.equal($("photoNextBtn").disabled,true);
+  swipe(-150,0);assert.equal($("photoViewCounter").textContent,"3 / 3");
+  $("photoViewDialog").close();
+  $("galleryPlaceFilter").value="waikiki beach";run("galleryShow()");
+  await run("galleryOpenPhoto(galleryViewerSequence()[0].path)");assert.equal($("photoViewCounter").textContent,"1 / 2");
+  swipe(-120,2);assert.equal($("photoViewCounter").textContent,"2 / 2");assert.equal(run("galleryState.selected"),path(1));assert.equal($("photoNextBtn").disabled,true);
+  surface.ontouchstart({touches:[{identifier:1,clientX:200,clientY:100},{identifier:2,clientX:230,clientY:100}]});surface.ontouchend({changedTouches:[{identifier:1,clientX:310,clientY:100}]});assert.equal($("photoViewCounter").textContent,"2 / 2");
+  $("photoViewDialog").close();$("galleryPlaceFilter").value="";run("galleryShow()");
+  await run("galleryOpenPhoto(galleryState.photos[0].path)");
   $("removePhotoBtn").onclick();assert.equal($("photoRemoveDialog").open,true);
   await $("confirmPhotoRemove").onclick();
   assert.equal($("galleryCount").textContent,"2 photos · 2 places");
@@ -58,5 +74,5 @@ const run=expr=>vm.runInContext(expr,ctx);
   assert.ok(uploads.every(x=>!Object.hasOwn(x,"latitude")&&!Object.hasOwn(x,"longitude")));
   while(run("galleryState.loading"))await new Promise(r=>setTimeout(r,1));
   ctx.room={id:"different-room",access:"other"};ctx.connected=false;await run("galleryRefresh(true)");assert.equal($("galleryAlbums").children.length,0);
-  console.log("PASS: albums, case-insensitive locations, newest-first photos, signed URL validation, individual deletion, friend photo upload, camera queue, separate auto albums, room isolation.");
+  console.log("PASS: swipe navigation, keyboard and buttons, album filter, first/last boundaries, albums, case-insensitive locations, newest-first photos, signed URL validation, individual deletion, friend photo upload, camera queue, separate auto albums, room isolation.");
 })().catch(e=>{console.error(e);process.exitCode=1});
