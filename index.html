@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f5f7f2">
 <meta name="referrer" content="no-referrer">
 <title>Island Ledger — Hawaii trip spending</title>
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Hawaii Trip">
@@ -17,6 +17,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <script src="config.js?v=2" defer></script>
 <script src="app.js?v=4" defer></script>
+<script src="gallery.js?v=1" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -27,7 +28,7 @@
 </header>
 <main class="wrap">
   <section class="hero">
-    <div class="hero-copy"><div class="eyebrow"> HAWAII, USA <span>·</span> TRIP WALLET</div><h1 id="tripTitle">Hawaii trip</h1><p id="tripDates">Track every adventure, one expense at a time.</p><div class="hero-controls"><button class="button primary" id="addBtn"><span class="plus">+</span> Add expense</button><button class="button ghost" id="heroSettings">Trip details</button></div></div>
+    <div class="hero-copy"><div class="eyebrow"> HAWAII, USA <span>·</span> TRIP WALLET</div><h1 id="tripTitle">Hawaii trip</h1><p id="tripDates">Track every adventure, one expense at a time.</p><div class="hero-controls"><button class="button primary" id="addBtn"><span class="plus">+</span> Add expense</button><button class="button ghost" id="heroSettings">Trip details</button><button class="button ghost" id="goGallery">Photos</button></div></div>
     <div class="hero-art" aria-hidden="true"><div class="sun"></div><div class="mountain m1"></div><div class="mountain m2"></div><div class="island"></div><div class="wave w1"></div><div class="wave w2"></div><span class="palm">🌴</span></div>
     <div class="hero-caption">Aloha, adventure awaits.</div>
   </section>
@@ -68,6 +69,13 @@
     </div>
     <div id="splitWarning" class="payer-hint" hidden></div>
   </section>
+  <section class="card gallery-card" id="gallerySection" aria-labelledby="galleryHeading">
+    <div class="card-header gallery-header"><div><h2 id="galleryHeading">Trip photo gallery</h2><p id="galleryDescription">Your Hawaii memories, organized by place</p></div><button class="button primary compact" id="addPhotoBtn" hidden>+ Add photos</button></div>
+    <div class="gallery-tools"><label class="gallery-filter"><span class="sr-only">Filter by place</span><select id="galleryPlaceFilter" aria-label="Filter photos by place"><option value="">All places</option></select></label><span class="gallery-count" id="galleryCount">0 photos</span><button class="text-button" id="galleryRefreshBtn" hidden>Refresh ↻</button></div>
+    <div id="galleryStatus" class="gallery-status" role="status"></div>
+    <div id="galleryEmpty" class="gallery-empty"><span class="gallery-empty-icon" aria-hidden="true">▧</span><h3>No trip photos yet</h3><p id="galleryEmptyText">Connect your trip to add photos and share them by place.</p><button class="button outline compact" id="galleryConnectBtn">Connect trip</button></div>
+    <div id="galleryAlbums" class="gallery-albums"></div>
+  </section>
   <section class="card ledger" id="ledgerSection">
     <div class="card-header ledger-header"><div><h2>Expenses <span class="count" id="expenseBadge">0</span></h2><p>Manage and review trip transactions</p></div><div class="ledger-actions"><button class="button outline compact" id="exportBtn">↓ Export CSV</button><button class="button primary compact" id="addBtn2">+ Add expense</button></div></div>
     <div class="filterbar"><label class="search"><span>⌕</span><input type="search" id="searchInput" placeholder="Search expenses…" aria-label="Search expenses"></label><select id="categoryFilter" aria-label="Filter category"><option value="">All categories</option></select><select id="payerFilter" aria-label="Filter by payer"><option value="">All payers</option></select><select id="sortOrder" aria-label="Sort expenses"><option value="recent">Newest first</option><option value="oldest">Oldest first</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></div>
@@ -88,6 +96,27 @@
   <p id="splitError" class="form-error" role="alert"></p>
   <div class="dialog-actions split-dialog-actions"><button type="button" class="button outline" id="useAllPayers">Use all payers automatically</button><button type="submit" class="button primary" id="saveSplit">Save people</button></div>
 </form></dialog>
+<dialog id="photoUploadDialog"><form id="photoUploadForm">
+  <div class="dialog-head"><div><h2>Add trip photos</h2><p>Give the photos a place name to group them together.</p></div><button type="button" class="icon-button close" id="closePhotoUpload" aria-label="Close">×</button></div>
+  <div class="form-grid">
+    <label class="full">Place / location name<input id="photoPlaceInput" list="photoPlaces" maxlength="100" placeholder="e.g. Waikiki Beach" required><datalist id="photoPlaces"></datalist></label>
+    <label class="full">Choose photos<input type="file" id="photoFiles" accept="image/*" multiple required></label>
+  </div>
+  <p id="photoFileInfo" class="share-message">Choose up to 20 photos at a time. Images are resized for faster sharing.</p>
+  <div class="photo-upload-progress" id="photoProgressWrap" hidden><div class="progress"><div id="photoProgressFill"></div></div><span id="photoProgressText"></span></div>
+  <p class="form-error" id="photoUploadError" role="alert"></p>
+  <div class="dialog-actions"><button type="button" class="button outline" id="cancelPhotoUpload">Cancel</button><button class="button primary" id="uploadPhotosBtn" type="submit">Upload photos</button></div>
+</form></dialog>
+<dialog id="photoViewDialog" class="photo-view-dialog">
+  <div class="dialog-head"><div><h2 id="photoViewPlace">Photo</h2><p id="photoViewDate"></p></div><button type="button" class="icon-button close" data-close="photoViewDialog" aria-label="Close">×</button></div>
+  <div class="photo-view-image"><img id="photoViewImage" alt="Trip photo"></div>
+  <div class="dialog-actions"><button id="removePhotoBtn" class="button danger" hidden>Remove photo</button><button class="button outline" data-close="photoViewDialog">Close</button></div>
+</dialog>
+<dialog id="photoRemoveDialog">
+  <div class="dialog-head"><div><h2>Remove this photo?</h2><p>The photo will be removed from the shared gallery for everyone.</p></div><button class="icon-button close" data-close="photoRemoveDialog" aria-label="Close">×</button></div>
+  <p id="photoRemoveError" class="form-error" role="alert"></p>
+  <div class="dialog-actions"><button class="button outline" data-close="photoRemoveDialog">Cancel</button><button id="confirmPhotoRemove" class="button danger">Remove photo</button></div>
+</dialog>
 <dialog id="shareDialog"><div class="dialog-head"><div><h2>Share your trip</h2><p>Keep everyone updated from anywhere.</p></div><button class="icon-button close" data-close="shareDialog" aria-label="Close">×</button></div><div id="shareContents"></div><p id="shareError" role="alert" class="form-error"></p></dialog>
 <dialog id="deleteDialog"><div class="dialog-head"><div><h2>Delete expense?</h2><p id="deleteText">This removes the expense from the trip.</p></div><button class="icon-button close" data-close="deleteDialog" aria-label="Close">×</button></div><div class="dialog-actions"><button class="button outline" data-close="deleteDialog">Cancel</button><button id="confirmDelete" class="button danger">Delete expense</button></div><p class="form-error" id="deleteError" role="alert"></p></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
