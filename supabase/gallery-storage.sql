@@ -15,4 +15,7 @@ language sql security invoker set search_path='' as $$
 $$;
 revoke all on function public.island_gallery_list(uuid) from public,anon,authenticated;
 grant execute on function public.island_gallery_list(uuid) to service_role;
+-- Let the server-only gallery service call the existing token-checked trip reader.
+grant usage on schema island_private to service_role;
+grant execute on function island_private.read_trip(uuid,text) to service_role;
 commit;
