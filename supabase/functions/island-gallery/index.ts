@@ -62,7 +62,7 @@ Deno.serve(async req=>{
     const auth=await client.rpc("island_trip_read",{p_id:roomId,p_token:token});
     const role=auth.data?.role;
     if(auth.error||!["owner","viewer"].includes(role))return reply({error:"Trip unavailable or invalid access link."},403);
-    if((action==="upload"||action==="remove")&&role!=="owner")return reply({error:"Only the trip owner can change photos."},403);
+    if(action==="remove"&&role!=="owner")return reply({error:"Only the trip owner can remove photos."},403);
     const storage=client.storage.from(BUCKET);
     if(action==="list")return reply({photos:await listPhotos(client,roomId),limit:LIMIT});
     if(action==="sign"){

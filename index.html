@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f5f7f2">
 <meta name="referrer" content="no-referrer">
 <title>Island Ledger — Hawaii trip spending</title>
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Hawaii Trip">
@@ -16,9 +16,11 @@
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <script src="config.js?v=2" defer></script>
-<script src="app.js?v=4" defer></script>
+<script src="app.js?v=5" defer></script>
 <script src="places.js?v=1" defer></script>
-<script src="gallery.js?v=2" defer></script>
+<script src="photo-coordinates.js?v=1" defer></script>
+<script src="photo-gps.js?v=1" defer></script>
+<script src="gallery.js?v=3" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -98,9 +100,15 @@
   <div class="dialog-actions split-dialog-actions"><button type="button" class="button outline" id="useAllPayers">Use all payers automatically</button><button type="submit" class="button primary" id="saveSplit">Save people</button></div>
 </form></dialog>
 <dialog id="photoUploadDialog"><form id="photoUploadForm">
-  <div class="dialog-head"><div><h2>Add trip photos</h2><p>Give the photos a place name to group them together.</p></div><button type="button" class="icon-button close" id="closePhotoUpload" aria-label="Close">×</button></div>
+  <div class="dialog-head"><div><h2>Add trip photos</h2><p>Take pictures or choose them from your library. Detect places automatically or pick a location.</p></div><button type="button" class="icon-button close" id="closePhotoUpload" aria-label="Close">×</button></div>
   <div class="form-grid">
 
+    <div class="full photo-source">
+      <div class="photo-source-actions"><button id="photoCameraBtn" class="button primary" type="button">📷 Take photo</button><button id="photoClearQueue" class="button outline" type="button" hidden>Clear selection</button></div>
+      <input type="file" id="photoCameraInput" accept="image/*" capture="environment" hidden>
+      <label>Choose from photo library<input type="file" id="photoFiles" accept="image/*" multiple></label>
+      <p id="photoFileInfo" class="share-message">Select pictures or take a new photo. Up to 20 photos.</p>
+    </div>
     <div class="full place-picker">
       <div class="place-filter-grid">
         <label>Island<select id="photoIsland"><option value="">All islands</option><option>Oahu</option><option>Maui</option><option>Big Island (Hawaii)</option><option>Kauai</option><option>Molokai</option><option>Lanai</option></select></label>
@@ -111,9 +119,9 @@
       <p id="photoPlaceCount" class="place-count" aria-live="polite"></p>
       <label id="photoCustomPlace" hidden>Custom location name<input id="photoPlaceInput" list="photoPlaces" maxlength="100" placeholder="Enter the place name"><datalist id="photoPlaces"></datalist></label>
     </div>
-    <label class="full">Choose photos<input type="file" id="photoFiles" accept="image/*" multiple required></label>
+    <div class="full photo-gps-panel" id="photoGpsPanel" hidden><h3>Detected photo locations</h3><p id="photoGpsStatus" role="status"></p><button type="button" id="photoGpsUseBtn" class="button outline compact" hidden>Use detected places</button><button type="button" id="photoGpsLocationBtn" class="button outline compact" hidden>Use current location for camera photos</button><div id="photoGpsList" class="photo-gps-list"></div><p class="gps-attribution">GPS stays on this device. Approximate places adapted from <a href="https://honesthawaii.com/data" target="_blank" rel="noopener noreferrer">Honest Hawaiʻi</a> (checked 2026-12-09, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</p></div>
   </div>
-  <p id="photoFileInfo" class="share-message">Choose up to 20 photos at a time. Images are resized for faster sharing.</p>
+
   <div class="photo-upload-progress" id="photoProgressWrap" hidden><div class="progress"><div id="photoProgressFill"></div></div><span id="photoProgressText"></span></div>
   <p class="form-error" id="photoUploadError" role="alert"></p>
   <div class="dialog-actions"><button type="button" class="button outline" id="cancelPhotoUpload">Cancel</button><button class="button primary" id="uploadPhotosBtn" type="submit">Upload photos</button></div>

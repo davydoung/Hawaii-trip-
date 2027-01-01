@@ -1,6 +1,6 @@
 "use strict";
 // Photo albums use the same room and access capability as the expense ledger.
-const galleryState={key:"",photos:[],signed:new Map(),loaded:false,loading:false,uploading:false,removing:false,selected:null,queue:[],last:0};
+const galleryState={key:"",photos:[],signed:new Map(),loaded:false,loading:false,uploading:false,removing:false,selected:null,queue:[],gpsRun:0,gpsScanning:false,gpsLocating:false,last:0};
 const GALLERY_POLL=15000, GALLERY_SIGN_TTL=8*60*1000;
 function galleryPlace(value){return typeof value==="string"?value.trim().replace(/\s+/g," ").normalize("NFC"):""}
 function galleryPlaceKey(value){return galleryPlace(value).normalize("NFKC").toLocaleLowerCase("en-US")}
@@ -28,9 +28,9 @@ function placePickerChoices(groups=[],island="",category="",query=""){
 }
 function placePickerRender(){
   const picker=$("photoPlaceSelect"),previous=picker.value,groups=galleryGroups(),choices=placePickerChoices(groups,$("photoIsland").value,$("photoCategory").value,$("photoPlaceSearch").value);
-  const options=[new Option("Choose a place…",""),new Option("I don't know the location","Unknown location"),new Option("Enter a different place name…","__custom__")];
+  const options=[new Option("Choose a place…",""),new Option("Automatically detect from photos","__auto__"),new Option("I don't know the location","Unknown location"),new Option("Enter a different place name…","__custom__")];
   // Preserve the current selection while browsing a different island or filter.
-  if(previous&&!["__custom__","Unknown location"].includes(previous)&&!choices.some(p=>p.name===previous))options.push(new Option(previous+" (selected)",previous));
+  if(previous&&!["__custom__","__auto__","Unknown location"].includes(previous)&&!choices.some(p=>p.name===previous))options.push(new Option(previous+" (selected)",previous));
   const buckets=new Map();
   for(const choice of choices){if(!buckets.has(choice.island))buckets.set(choice.island,[]);buckets.get(choice.island).push(choice);}
   for(const [label,entries] of buckets){const section=node("optgroup");section.label=label;section.append(...entries.map(p=>new Option(p.name,p.name)));options.push(section);}
@@ -41,15 +41,88 @@ function placePickerApply(){
   const value=$("photoPlaceSelect").value,input=$("photoPlaceInput"),custom=value==="__custom__";
   $("photoCustomPlace").hidden=!custom;input.required=custom;
   if(custom){input.value="";if(typeof input.focus==="function")input.focus();}
-  else input.value=value;
+  else input.value=value==="__auto__"?"":value;
+  galleryGpsRender();
 }
 function placePickerReset(){
   $("photoIsland").value="";$("photoCategory").value="";$("photoPlaceSearch").value="";$("photoPlaceSelect").value="";
-  $("photoCustomPlace").hidden=true;$("photoPlaceInput").required=false;$("photoPlaceInput").value="";placePickerRender();
+  $("photoCustomPlace").hidden=true;$("photoPlaceInput").required=false;$("photoPlaceInput").value="";placePickerRender();$("photoPlaceSelect").value="__auto__";placePickerApply();
 }
 for(const id of ["photoIsland","photoCategory"])$(id).addEventListener("change",placePickerRender);
 $("photoPlaceSearch").addEventListener("input",placePickerRender);
 $("photoPlaceSelect").addEventListener("change",placePickerApply);
+
+
+function galleryGpsNames(matches){
+  const groups=galleryGroups();return matches.map(p=>({...p,name:groups.find(g=>placePickerKey(g.name)===placePickerKey(p.name))?.name||p.name}));
+}
+function galleryGpsAssign(item,gps,source){
+  item.gpsFound=!!gps;item.gpsSource=source;item.gpsChoices=galleryGpsNames(photoGpsNearby(gps));item.autoPlace=item.gpsChoices[0]?.meters<=1000?item.gpsChoices[0].name:"Unknown location";item.gpsChecked=true;
+}
+function galleryGpsRender(){
+  const queue=galleryState.queue,auto=$("photoPlaceSelect").value==="__auto__",status=$("photoGpsStatus"),list=$("photoGpsList"),cameraBtn=$("photoGpsLocationBtn");
+  $("photoGpsPanel").hidden=!queue.length;$("photoClearQueue").hidden=!queue.length;
+  cameraBtn.hidden=!queue.some(x=>x.camera&&!x.done&&(!x.gpsFound||x.autoPlace==="Unknown location"));
+  cameraBtn.disabled=galleryState.gpsScanning||galleryState.gpsLocating||galleryState.uploading;
+  $("photoGpsUseBtn").hidden=auto||!queue.some(x=>x.gpsChoices?.length);
+  $("uploadPhotosBtn").disabled=galleryState.uploading||(auto&&(galleryState.gpsScanning||galleryState.gpsLocating));
+  list.hidden=!auto;list.replaceChildren();
+  if(!queue.length){status.textContent="";return;}
+  if(galleryState.gpsScanning){status.textContent="Checking photo location data on your device…";return;}
+  const matched=queue.filter(x=>x.autoPlace&&x.autoPlace!=="Unknown location").length;
+  status.textContent=(matched?matched+" of "+queue.length+" photos matched to a nearby place.":"No nearby place could be identified.")+(auto?" Confirm the suggested names before uploading. Unmatched photos use Unknown location.":" Choose automatic location to use the suggestions.");
+  if(galleryState.gpsLocating)status.textContent="Waiting for your phone's location permission…";
+  if(!auto)return;
+  for(const item of queue){
+    const row=node("label","photo-gps-row"),name=node("span","gps-file-name",item.file.name||"Camera photo"),select=node("select","gps-choice");
+    select.setAttribute("aria-label","Suggested place for "+(item.file.name||"camera photo"));
+    const options=[new Option("Unknown location","Unknown location")];
+    for(const p of item.gpsChoices||[]){const distance=p.meters<1000?Math.round(p.meters)+" m":(p.meters/1000).toFixed(1)+" km";options.push(new Option(p.name+" · "+distance,p.name))}
+    select.replaceChildren(...options);select.value=item.autoPlace||"Unknown location";select.disabled=galleryState.uploading||item.done;select.onchange=()=>{item.autoPlace=select.value;galleryGpsRender();};
+    row.append(name,select);list.append(row);
+  }
+}
+function galleryQueueInfo(){
+  const count=galleryState.queue.length;
+  $("photoFileInfo").textContent=count?count+" selected photo"+(count===1?"":"s")+". You can add up to 20 total.":"Select pictures or take a new photo. Up to 20 photos.";
+  $("photoClearQueue").hidden=!count;
+}
+async function galleryGpsScan(){
+  const queue=galleryState.queue,run=++galleryState.gpsRun;galleryState.gpsScanning=true;galleryGpsRender();
+  try{
+    for(const item of queue){
+      if(item.gpsChecked)continue;
+      const gps=await photoGpsFile(item.file);if(run!==galleryState.gpsRun)return;
+      galleryGpsAssign(item,gps,"photo GPS");
+    }
+  }finally{if(run===galleryState.gpsRun){galleryState.gpsScanning=false;galleryGpsRender()}}
+}
+function galleryQueueAdd(files,camera=false){
+  if(galleryState.uploading)return;
+  const incoming=Array.from(files||[]),left=20-galleryState.queue.length;
+  if(!incoming.length)return;
+  galleryState.queue.push(...incoming.slice(0,Math.max(0,left)).map(file=>({file,id:uuid(),camera,done:false,jpeg:null,gpsChecked:false,autoPlace:"Unknown location",gpsChoices:[]})));
+  galleryQueueInfo();$("photoUploadError").textContent=incoming.length>left?"Only 20 photos can be selected at once. Extra files were not added.":"";$("uploadPhotosBtn").textContent="Upload photos";$("photoProgressWrap").hidden=true;
+  galleryGpsScan();
+}
+function galleryQueueReset(){
+  galleryState.gpsRun++;galleryState.gpsScanning=false;galleryState.gpsLocating=false;galleryState.queue=[];$("photoFiles").value="";$("photoCameraInput").value="";galleryQueueInfo();galleryGpsRender();
+}
+function galleryUseCurrentLocation(){
+  if(galleryState.gpsScanning||galleryState.gpsLocating||galleryState.uploading)return;
+  if(typeof navigator==="undefined"||!navigator.geolocation){$("photoGpsStatus").textContent="Current location is not available in this browser. Choose a place manually.";return;}
+  const queue=galleryState.queue;galleryState.gpsLocating=true;galleryGpsRender();
+  navigator.geolocation.getCurrentPosition(position=>{
+    if(galleryState.queue!==queue)return;
+    galleryState.gpsLocating=false;
+    for(const item of queue)if(item.camera&&!item.done&&(!item.gpsFound||item.autoPlace==="Unknown location"))galleryGpsAssign(item,{latitude:position.coords.latitude,longitude:position.coords.longitude},"current location");
+    galleryGpsRender();
+  },()=>{if(galleryState.queue!==queue)return;galleryState.gpsLocating=false;galleryGpsRender();$("photoGpsStatus").textContent="Location permission was denied or timed out. Choose a place manually.";},{enableHighAccuracy:true,timeout:12000,maximumAge:30000});
+}
+$("photoGpsUseBtn").onclick=()=>{$("photoPlaceSelect").value="__auto__";placePickerApply();};
+$("photoGpsLocationBtn").onclick=galleryUseCurrentLocation;
+$("photoCameraBtn").onclick=()=>$("photoCameraInput").click();
+$("photoClearQueue").onclick=()=>{if(!galleryState.uploading){galleryQueueReset();$("photoUploadError").textContent="";$("photoProgressWrap").hidden=true;$("uploadPhotosBtn").textContent="Upload photos";}};
 
 function galleryContext(){
   return room&&connected&&["owner","viewer"].includes(role)?{id:room.id,token:room.access,url:config.url,key:config.key,owner:role==="owner"}:null;
@@ -75,11 +148,11 @@ function galleryReset(key=""){
 }
 function galleryControls(){
   const ctx=galleryContext();
-  $("addPhotoBtn").hidden=!ctx?.owner;
+  $("addPhotoBtn").hidden=!ctx;
   $("galleryConnectBtn").hidden=!!ctx||!!room;
   $("galleryRefreshBtn").hidden=!ctx;
   $("removePhotoBtn").hidden=!ctx?.owner;
-  $("galleryEmptyText").textContent=ctx?(ctx.owner?"Add photos from your trip and organize them by place.":"Trip photos will appear here when the owner adds them."):"Connect your trip to see and share the photo gallery.";
+  $("galleryEmptyText").textContent=ctx?(ctx.owner?"Add photos from your trip and organize them by place.":"Share your trip memories here. You can add photos; only the owner can remove them."):"Connect your trip to see and share the photo gallery.";
 }
 function galleryVerifiedURL(raw,ctx){
   try{const u=new URL(raw,ctx.url),base=new URL(ctx.url);return u.origin===base.origin&&u.protocol==="https:"&&u.pathname.startsWith("/storage/v1/object/sign/island-trip-photos/")?u.href:""}catch{return ""}
@@ -196,21 +269,19 @@ $("galleryConnectBtn").onclick=()=>$("shareBtn").click();
 $("galleryRefreshBtn").onclick=()=>galleryRefresh(true);
 $("galleryPlaceFilter").addEventListener("change",galleryShow);
 $("addPhotoBtn").onclick=()=>{
-  if(!galleryOwner())return;
-  galleryState.queue=[];$("photoFiles").value="";placePickerReset();$("photoUploadError").textContent="";$("photoProgressWrap").hidden=true;$("photoFileInfo").textContent="Choose up to 20 photos at a time. Images are resized for faster sharing.";$("uploadPhotosBtn").textContent="Upload photos";$("photoUploadDialog").showModal();
+  if(!galleryContext())return;
+  galleryQueueReset();placePickerReset();$("photoUploadError").textContent="";$("photoProgressWrap").hidden=true;$("photoFileInfo").textContent="Select pictures or take a new photo. Up to 20 photos.";$("uploadPhotosBtn").textContent="Upload photos";$("photoUploadDialog").showModal();
 };
 $("closePhotoUpload").onclick=$("cancelPhotoUpload").onclick=galleryCloseUpload;
 $("photoUploadDialog").addEventListener("cancel",e=>{if(galleryState.uploading)e.preventDefault()});
-$("photoFiles").addEventListener("change",()=>{
-  galleryState.queue=Array.from($("photoFiles").files||[]).map(file=>({file,id:uuid(),done:false,jpeg:null}));
-  $("photoFileInfo").textContent=galleryState.queue.length+" selected photo"+(galleryState.queue.length===1?"":"s")+(galleryState.queue.length>20?" — select no more than 20.":"");
-  $("photoUploadError").textContent="";$("uploadPhotosBtn").textContent="Upload photos";$("photoProgressWrap").hidden=true;
-});
+$("photoFiles").addEventListener("change",()=>{galleryQueueAdd($("photoFiles").files);$("photoFiles").value="";});
+$("photoCameraInput").addEventListener("change",()=>{galleryQueueAdd($("photoCameraInput").files,true);$("photoCameraInput").value="";});
 $("photoUploadForm").onsubmit=async event=>{
-  event.preventDefault();const ctx=galleryContext(),place=galleryPlace($("photoPlaceInput").value),queue=galleryState.queue;
-  if(!ctx?.owner||galleryState.uploading)return;
-  if(!place||place.length>100||!queue.length||queue.length>20){$("photoUploadError").textContent="Enter a place name and select 1–20 photos.";return;}
-  galleryState.uploading=true;$("uploadPhotosBtn").disabled=true;$("closePhotoUpload").disabled=true;$("cancelPhotoUpload").disabled=true;$("photoFiles").disabled=true;$("photoPlaceInput").disabled=true;for(const id of ["photoIsland","photoCategory","photoPlaceSearch","photoPlaceSelect"])$(id).disabled=true;$("photoUploadError").textContent="";
+  event.preventDefault();const ctx=galleryContext(),auto=$("photoPlaceSelect").value==="__auto__",place=galleryPlace($("photoPlaceInput").value),queue=galleryState.queue;
+  if(!ctx||galleryState.uploading)return;
+  if(auto&&(galleryState.gpsScanning||galleryState.gpsLocating)){$("photoUploadError").textContent="Wait for location detection to finish.";return;}
+  if((!auto&&(!place||place.length>100))||!queue.length||queue.length>20){$("photoUploadError").textContent="Choose a place or automatic detection and select 1–20 photos.";return;}
+  galleryState.uploading=true;$("uploadPhotosBtn").disabled=true;$("closePhotoUpload").disabled=true;$("cancelPhotoUpload").disabled=true;$("photoFiles").disabled=true;$("photoPlaceInput").disabled=true;for(const id of ["photoIsland","photoCategory","photoPlaceSearch","photoPlaceSelect","photoCameraBtn","photoCameraInput","photoClearQueue","photoGpsUseBtn","photoGpsLocationBtn"])$(id).disabled=true;galleryGpsRender();$("photoUploadError").textContent="";
   let done=queue.filter(x=>x.done).length,failures=[];
   try{
     for(const item of queue){
@@ -219,14 +290,15 @@ $("photoUploadForm").onsubmit=async event=>{
       try{
         item.jpeg=item.jpeg||await galleryMakeJPEG(item.file);
         galleryUploadProgress(done,queue.length,"Uploading "+(done+1)+" of "+queue.length+"…");
-        await galleryApi("upload",{photoId:item.id,place,jpeg:item.jpeg},ctx);
+        const itemPlace=item.attemptPlace||(auto?galleryPlace(item.autoPlace)||"Unknown location":place);item.attemptPlace=itemPlace;
+        await galleryApi("upload",{photoId:item.id,place:itemPlace,jpeg:item.jpeg},ctx);
         item.done=true;item.jpeg=null;done++;galleryUploadProgress(done,queue.length,done+" of "+queue.length+" uploaded");
       }catch(e){failures.push(item.file.name+": "+e.message)}
     }
     if(done===queue.length){$("photoUploadDialog").close();toast(done+" photo"+(done===1?"":"s")+" added");}
     else{$("photoUploadError").textContent=done+" uploaded; "+failures.length+" failed. "+failures.slice(0,2).join(" ");$("uploadPhotosBtn").textContent="Retry remaining";galleryUploadProgress(done,queue.length,done+" of "+queue.length+" uploaded");}
   }finally{
-    galleryState.uploading=false;$("uploadPhotosBtn").disabled=false;$("closePhotoUpload").disabled=false;$("cancelPhotoUpload").disabled=false;$("photoFiles").disabled=false;$("photoPlaceInput").disabled=false;for(const id of ["photoIsland","photoCategory","photoPlaceSearch","photoPlaceSelect"])$(id).disabled=false;
+    galleryState.uploading=false;$("uploadPhotosBtn").disabled=false;$("closePhotoUpload").disabled=false;$("cancelPhotoUpload").disabled=false;$("photoFiles").disabled=false;$("photoPlaceInput").disabled=false;for(const id of ["photoIsland","photoCategory","photoPlaceSearch","photoPlaceSelect","photoCameraBtn","photoCameraInput","photoClearQueue","photoGpsUseBtn","photoGpsLocationBtn"])$(id).disabled=false;galleryGpsRender();
     galleryState.last=0;galleryRefresh(true);
   }
 };

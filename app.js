@@ -315,8 +315,8 @@ function showShare(){
   const box=$("shareContents");box.replaceChildren();$("shareError").textContent="";
   if(room&&role==="pending")box.append(node("p","share-message","Connection is not confirmed. Paste the private trip link again to reconnect."));
   if(room&&role!=="pending"){
-    if(role==="viewer"){box.append(linkBlock("Read-only trip link","Anyone with this private link can view your expenses.",shareURL(room.access)));return}
-    if(room.viewer)box.append(linkBlock("Friends’ live link","Read-only. Send this link to friends to let them see expenses and totals as they update.",shareURL(room.viewer)));
+    if(role==="viewer"){box.append(linkBlock("Friends’ live link","Anyone with this shared link can view expenses and add photos. Only the owner can edit spending or remove photos.",shareURL(room.access)));return}
+    if(room.viewer)box.append(linkBlock("Friends’ live link","Anyone with this shared link can view live expenses and add photos. Only you can edit spending or remove photos.",shareURL(room.viewer)));
     else box.append(node("p","share-message","Your viewer link isn't stored on this device. Use the original owner device or the owner link that includes the viewer key."));
     box.append(linkBlock("Your private owner link","Keep this secret. Anyone with it can edit the trip, so save it somewhere safe and never send it to friends.",shareURL(room.access,room.viewer)));
     const saved=localImportCandidate();

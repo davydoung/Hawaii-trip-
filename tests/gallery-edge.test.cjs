@@ -8,14 +8,14 @@ async function call(action,token,extra={},roomId=room,site=origin){let r=await h
 (async()=>{
  assert.equal((await call("list",wrong)).status,403);assert.equal((await call("list",owner,{},other)).status,403);assert.equal((await call("list",owner,{},room,"https://other.example")).status,403);
  const payload={photoId,place:"  Waikiki   Beach 🏝️ ",jpeg};
- assert.equal((await call("upload",viewer,payload)).status,403);assert.equal(objects.size,0);
+ assert.equal((await call("upload",wrong,payload)).status,403);assert.equal(objects.size,0);
  assert.equal((await call("upload",owner,{...payload,jpeg:"not a jpeg"})).status,400);
- const upload=await call("upload",owner,payload);assert.equal(upload.status,200);const path=upload.body.path;assert.equal(objects.size,1);
+ const upload=await call("upload",viewer,payload);assert.equal(upload.status,200);const path=upload.body.path;assert.equal(objects.size,1);
  assert.equal((await call("upload",owner,payload)).status,200);assert.equal(objects.size,1);
  const list=await call("list",viewer);assert.equal(list.status,200);assert.equal(list.body.photos[0].place,"Waikiki Beach 🏝️");assert.equal(list.body.photos[0].path,path);
  assert.equal((await call("sign",viewer,{paths:[path]})).body.urls.length,1);
  assert.equal((await call("sign",viewer,{paths:[path.replace(room,other)]})).status,400);
  assert.equal((await call("remove",viewer,{path})).status,403);assert.equal((await call("remove",owner,{path:path.replace(room,other)})).status,400);assert.equal(objects.size,1);
  assert.equal((await call("remove",owner,{path})).status,200);assert.equal((await call("list",viewer)).body.photos.length,0);
- console.log("PASS: upload validation, duplicate retry, unicode locations, read-only friend access, owner-only deletion, cross-trip isolation, signed URLs.");
+ console.log("PASS: upload validation, duplicate retry, unicode locations, friend upload access, owner-only deletion, cross-trip isolation, signed URLs.");
 })().catch(e=>{console.error(e);process.exitCode=1});
