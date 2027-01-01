@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f5f7f2">
 <meta name="referrer" content="no-referrer">
 <title>Island Ledger — Hawaii trip spending</title>
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Hawaii Trip">
@@ -17,7 +17,8 @@
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <script src="config.js?v=2" defer></script>
 <script src="app.js?v=4" defer></script>
-<script src="gallery.js?v=1" defer></script>
+<script src="places.js?v=1" defer></script>
+<script src="gallery.js?v=2" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -99,7 +100,17 @@
 <dialog id="photoUploadDialog"><form id="photoUploadForm">
   <div class="dialog-head"><div><h2>Add trip photos</h2><p>Give the photos a place name to group them together.</p></div><button type="button" class="icon-button close" id="closePhotoUpload" aria-label="Close">×</button></div>
   <div class="form-grid">
-    <label class="full">Place / location name<input id="photoPlaceInput" list="photoPlaces" maxlength="100" placeholder="e.g. Waikiki Beach" required><datalist id="photoPlaces"></datalist></label>
+
+    <div class="full place-picker">
+      <div class="place-filter-grid">
+        <label>Island<select id="photoIsland"><option value="">All islands</option><option>Oahu</option><option>Maui</option><option>Big Island (Hawaii)</option><option>Kauai</option><option>Molokai</option><option>Lanai</option></select></label>
+        <label>Place type<select id="photoCategory"><option value="">All types</option><option>Beaches &amp; bays</option><option>Parks, trails &amp; waterfalls</option><option>Attractions &amp; history</option><option>Towns &amp; neighborhoods</option><option>Hotels &amp; resorts</option><option>Food &amp; shopping</option><option>Airports &amp; piers</option></select></label>
+      </div>
+      <label>Search (optional)<input id="photoPlaceSearch" type="search" placeholder="Search a name, island, or type" autocomplete="off"></label>
+      <label>Place / location<select id="photoPlaceSelect" required><option value="">Choose a place…</option></select></label>
+      <p id="photoPlaceCount" class="place-count" aria-live="polite"></p>
+      <label id="photoCustomPlace" hidden>Custom location name<input id="photoPlaceInput" list="photoPlaces" maxlength="100" placeholder="Enter the place name"><datalist id="photoPlaces"></datalist></label>
+    </div>
     <label class="full">Choose photos<input type="file" id="photoFiles" accept="image/*" multiple required></label>
   </div>
   <p id="photoFileInfo" class="share-message">Choose up to 20 photos at a time. Images are resized for faster sharing.</p>

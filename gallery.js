@@ -9,6 +9,48 @@ function galleryGroups(photos=galleryState.photos){
   for(const photo of photos){const key=galleryPlaceKey(photo.place);if(!key)continue;if(!groups.has(key))groups.set(key,{key,name:galleryPlace(photo.place),photos:[]});groups.get(key).photos.push(photo);}
   return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name)).map(g=>({...g,photos:g.photos.slice().sort((a,b)=>String(b.uploadedAt).localeCompare(String(a.uploadedAt))||a.path.localeCompare(b.path))}));
 }
+
+function placePickerKey(value){return galleryPlace(value).normalize("NFKD").replace(/\p{M}/gu,"").replace(/[ʻ‘’']/g,"").toLowerCase();}
+function placePickerChoices(groups=[],island="",category="",query=""){
+  const words=placePickerKey(query).split(/\s+/).filter(Boolean);
+  const seen=new Set(),result=[];
+  const matches=(...parts)=>words.every(word=>placePickerKey(parts.join(" ")).includes(word));
+  for(const g of groups){const key=placePickerKey(g.name);if(key&&key!=="unknown location"&&!seen.has(key)&&matches(g.name,"Existing albums")){result.push({name:g.name,island:"Existing albums",category:"Existing albums"});seen.add(key);}}
+  for(const [area,categories] of Object.entries(HAWAII_PLACE_DIRECTORY)){
+    if(island&&area!==island)continue;
+    for(const [type,names] of Object.entries(categories)){
+      if(category&&type!==category)continue;
+      for(const name of names){const key=placePickerKey(name);if(!seen.has(key)&&matches(name,area,type)){result.push({name,island:area,category:type});seen.add(key);}}
+    }
+  }
+  const order=["Existing albums",...Object.keys(HAWAII_PLACE_DIRECTORY)];
+  return result.sort((a,b)=>order.indexOf(a.island)-order.indexOf(b.island)||a.name.localeCompare(b.name));
+}
+function placePickerRender(){
+  const picker=$("photoPlaceSelect"),previous=picker.value,groups=galleryGroups(),choices=placePickerChoices(groups,$("photoIsland").value,$("photoCategory").value,$("photoPlaceSearch").value);
+  const options=[new Option("Choose a place…",""),new Option("I don't know the location","Unknown location"),new Option("Enter a different place name…","__custom__")];
+  // Preserve the current selection while browsing a different island or filter.
+  if(previous&&!["__custom__","Unknown location"].includes(previous)&&!choices.some(p=>p.name===previous))options.push(new Option(previous+" (selected)",previous));
+  const buckets=new Map();
+  for(const choice of choices){if(!buckets.has(choice.island))buckets.set(choice.island,[]);buckets.get(choice.island).push(choice);}
+  for(const [label,entries] of buckets){const section=node("optgroup");section.label=label;section.append(...entries.map(p=>new Option(p.name,p.name)));options.push(section);}
+  picker.replaceChildren(...options);picker.value=previous;
+  $("photoPlaceCount").textContent=choices.length+" available place"+(choices.length===1?"":"s")+(choices.length===0?" — try a different filter or enter your own name.":".");
+}
+function placePickerApply(){
+  const value=$("photoPlaceSelect").value,input=$("photoPlaceInput"),custom=value==="__custom__";
+  $("photoCustomPlace").hidden=!custom;input.required=custom;
+  if(custom){input.value="";if(typeof input.focus==="function")input.focus();}
+  else input.value=value;
+}
+function placePickerReset(){
+  $("photoIsland").value="";$("photoCategory").value="";$("photoPlaceSearch").value="";$("photoPlaceSelect").value="";
+  $("photoCustomPlace").hidden=true;$("photoPlaceInput").required=false;$("photoPlaceInput").value="";placePickerRender();
+}
+for(const id of ["photoIsland","photoCategory"])$(id).addEventListener("change",placePickerRender);
+$("photoPlaceSearch").addEventListener("input",placePickerRender);
+$("photoPlaceSelect").addEventListener("change",placePickerApply);
+
 function galleryContext(){
   return room&&connected&&["owner","viewer"].includes(role)?{id:room.id,token:room.access,url:config.url,key:config.key,owner:role==="owner"}:null;
 }
@@ -50,6 +92,7 @@ function galleryShow(){
   $("galleryPlaceFilter").value=groups.some(g=>g.key===selected)?selected:"";
   $("galleryPlaceFilter").disabled=groups.length===0;
   $("photoPlaces").replaceChildren(...groups.map(g=>{const o=node("option");o.value=g.name;return o}));
+  if($("photoUploadDialog").open)placePickerRender();
   $("galleryCount").textContent=galleryState.photos.length+" photo"+(galleryState.photos.length===1?"":"s")+" · "+groups.length+" place"+(groups.length===1?"":"s");
   const list=$("galleryAlbums");list.replaceChildren();
   $("galleryEmpty").hidden=galleryState.photos.length>0||galleryState.loading&&!galleryState.loaded;
@@ -154,7 +197,7 @@ $("galleryRefreshBtn").onclick=()=>galleryRefresh(true);
 $("galleryPlaceFilter").addEventListener("change",galleryShow);
 $("addPhotoBtn").onclick=()=>{
   if(!galleryOwner())return;
-  galleryState.queue=[];$("photoFiles").value="";$("photoPlaceInput").value="";$("photoUploadError").textContent="";$("photoProgressWrap").hidden=true;$("photoFileInfo").textContent="Choose up to 20 photos at a time. Images are resized for faster sharing.";$("uploadPhotosBtn").textContent="Upload photos";$("photoUploadDialog").showModal();
+  galleryState.queue=[];$("photoFiles").value="";placePickerReset();$("photoUploadError").textContent="";$("photoProgressWrap").hidden=true;$("photoFileInfo").textContent="Choose up to 20 photos at a time. Images are resized for faster sharing.";$("uploadPhotosBtn").textContent="Upload photos";$("photoUploadDialog").showModal();
 };
 $("closePhotoUpload").onclick=$("cancelPhotoUpload").onclick=galleryCloseUpload;
 $("photoUploadDialog").addEventListener("cancel",e=>{if(galleryState.uploading)e.preventDefault()});
@@ -167,7 +210,7 @@ $("photoUploadForm").onsubmit=async event=>{
   event.preventDefault();const ctx=galleryContext(),place=galleryPlace($("photoPlaceInput").value),queue=galleryState.queue;
   if(!ctx?.owner||galleryState.uploading)return;
   if(!place||place.length>100||!queue.length||queue.length>20){$("photoUploadError").textContent="Enter a place name and select 1–20 photos.";return;}
-  galleryState.uploading=true;$("uploadPhotosBtn").disabled=true;$("closePhotoUpload").disabled=true;$("cancelPhotoUpload").disabled=true;$("photoFiles").disabled=true;$("photoPlaceInput").disabled=true;$("photoUploadError").textContent="";
+  galleryState.uploading=true;$("uploadPhotosBtn").disabled=true;$("closePhotoUpload").disabled=true;$("cancelPhotoUpload").disabled=true;$("photoFiles").disabled=true;$("photoPlaceInput").disabled=true;for(const id of ["photoIsland","photoCategory","photoPlaceSearch","photoPlaceSelect"])$(id).disabled=true;$("photoUploadError").textContent="";
   let done=queue.filter(x=>x.done).length,failures=[];
   try{
     for(const item of queue){
@@ -183,7 +226,7 @@ $("photoUploadForm").onsubmit=async event=>{
     if(done===queue.length){$("photoUploadDialog").close();toast(done+" photo"+(done===1?"":"s")+" added");}
     else{$("photoUploadError").textContent=done+" uploaded; "+failures.length+" failed. "+failures.slice(0,2).join(" ");$("uploadPhotosBtn").textContent="Retry remaining";galleryUploadProgress(done,queue.length,done+" of "+queue.length+" uploaded");}
   }finally{
-    galleryState.uploading=false;$("uploadPhotosBtn").disabled=false;$("closePhotoUpload").disabled=false;$("cancelPhotoUpload").disabled=false;$("photoFiles").disabled=false;$("photoPlaceInput").disabled=false;
+    galleryState.uploading=false;$("uploadPhotosBtn").disabled=false;$("closePhotoUpload").disabled=false;$("cancelPhotoUpload").disabled=false;$("photoFiles").disabled=false;$("photoPlaceInput").disabled=false;for(const id of ["photoIsland","photoCategory","photoPlaceSearch","photoPlaceSelect"])$(id).disabled=false;
     galleryState.last=0;galleryRefresh(true);
   }
 };

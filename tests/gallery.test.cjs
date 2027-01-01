@@ -1,5 +1,5 @@
 const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs");
-const source=fs.readFileSync(require("node:path").join(__dirname,"../gallery.js"),"utf8"), nodes=new Map();
+const source=fs.readFileSync(require("node:path").join(__dirname,"../places.js"),"utf8")+"\n"+fs.readFileSync(require("node:path").join(__dirname,"../gallery.js"),"utf8"), nodes=new Map();
 class Element{
   constructor(tag="",cls="",content=""){this.tag=tag;this.className=cls;this.textContent=content;this.children=[];this.value="";this.style={};this.hidden=false;this.open=false;this.classList={toggle(){}}}
   append(...x){this.children.push(...x)} replaceChildren(...x){this.children=x} setAttribute(){} addEventListener(){} showModal(){this.open=true} close(){this.open=false}
@@ -15,6 +15,16 @@ const run=expr=>vm.runInContext(expr,ctx);
   ctx.room={id,access:token};ctx.connected=true;
   await run("galleryRefresh(true)");
   assert.equal($("galleryCount").textContent,"3 photos · 2 places");
+  assert.ok(run("placePickerChoices().length")>=850);
+  assert.equal(run('placePickerChoices([],"Oahu","Beaches & bays","waikiki beach")[0].name'),"Waikiki Beach");
+  assert.ok(run('placePickerChoices([],"Kauai","","napali").some(x=>x.name.includes("Coast"))'));
+  assert.ok(run('placePickerChoices([],"Maui","Hotels & resorts","wailea").every(x=>x.island==="Maui"&&x.category==="Hotels & resorts")'));
+  assert.equal(run('placePickerChoices(galleryGroups(),"","","waikiki beach").filter(x=>placePickerKey(x.name)==="waikiki beach").length'),1);
+  $("addPhotoBtn").onclick();
+  assert.ok($("photoPlaceSelect").children.some(o=>o.value==="Unknown location"));
+  $("photoPlaceSelect").value="Waikiki Beach";run("placePickerApply()");assert.equal($("photoPlaceInput").value,"Waikiki Beach");assert.equal($("photoCustomPlace").hidden,true);
+  $("photoPlaceSelect").value="__custom__";run("placePickerApply()");assert.equal($("photoCustomPlace").hidden,false);
+  $("photoUploadDialog").close();
   assert.equal($("galleryAlbums").children.length,2);
   assert.equal($("addPhotoBtn").hidden,false);
   assert.equal(run("galleryGroups()[1].photos[0].path"),path(2));
