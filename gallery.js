@@ -1,9 +1,9 @@
 "use strict";
 // Photo albums use the same room and access capability as the expense ledger.
-const galleryState={key:"",photos:[],signed:new Map(),loaded:false,loading:false,uploading:false,removing:false,selected:null,viewRun:0,viewLoading:false,downloading:false,queue:[],gpsRun:0,gpsScanning:false,gpsLocating:false,last:0};
+const galleryState={key:"",photos:[],openAlbums:new Set(),viewerAlbum:null,signed:new Map(),loaded:false,loading:false,uploading:false,removing:false,selected:null,viewRun:0,viewLoading:false,downloading:false,queue:[],gpsRun:0,gpsScanning:false,gpsLocating:false,last:0};
 const GALLERY_POLL=15000, GALLERY_SIGN_TTL=8*60*1000;
 function galleryPlace(value){return typeof value==="string"?value.trim().replace(/\s+/g," ").normalize("NFC"):""}
-function galleryPlaceKey(value){return galleryPlace(value).normalize("NFKC").toLocaleLowerCase("en-US")}
+function galleryPlaceKey(value){return galleryPlace(value).normalize("NFKD").replace(/\p{M}/gu,"").replace(/[ʻ‘’ʼ']/g,"").toLocaleLowerCase("en-US")}
 function galleryGroups(photos=galleryState.photos){
   const groups=new Map();
   for(const photo of photos){const key=galleryPlaceKey(photo.place);if(!key)continue;if(!groups.has(key))groups.set(key,{key,name:galleryPlace(photo.place),photos:[]});groups.get(key).photos.push(photo);}
@@ -141,7 +141,7 @@ async function galleryApi(action,payload={},context=galleryContext()){
   finally{clearTimeout(timeout)}
 }
 function galleryReset(key=""){
-  galleryState.key=key;galleryState.photos=[];galleryState.signed.clear();galleryState.loaded=false;galleryState.last=0;galleryState.selected=null;galleryState.viewRun++;galleryState.viewLoading=false;
+  galleryState.key=key;galleryState.photos=[];galleryState.openAlbums.clear();galleryState.viewerAlbum=null;galleryState.signed.clear();galleryState.loaded=false;galleryState.last=0;galleryState.selected=null;galleryState.viewRun++;galleryState.viewLoading=false;
   $("galleryPlaceFilter").value="";
   if($("photoViewDialog").open)$("photoViewDialog").close();
   if($("photoRemoveDialog").open)$("photoRemoveDialog").close();
@@ -169,10 +169,22 @@ function galleryShow(){
   $("galleryCount").textContent=galleryState.photos.length+" photo"+(galleryState.photos.length===1?"":"s")+" · "+groups.length+" place"+(groups.length===1?"":"s");
   const list=$("galleryAlbums");list.replaceChildren();
   $("galleryEmpty").hidden=galleryState.photos.length>0||galleryState.loading&&!galleryState.loaded;
-  for(const g of groups.filter(g=>!$("galleryPlaceFilter").value||g.key===$("galleryPlaceFilter").value)){
-    const section=node("section","gallery-album"),title=node("div","gallery-album-title"),grid=node("div","gallery-grid");
-    title.append(node("h3","",g.name),node("span","",g.photos.length+" photo"+(g.photos.length===1?"":"s")));
-    section.append(title,grid);
+  const visible=groups.filter(g=>!$("galleryPlaceFilter").value||g.key===$("galleryPlaceFilter").value);
+  const toggle=$("galleryToggleAll");
+  toggle.hidden=!visible.length;toggle.textContent=visible.every(g=>galleryState.openAlbums.has(g.key))?"Collapse all":"Expand all";
+  for(const g of visible){
+    const opened=galleryState.openAlbums.has(g.key),section=node("section","gallery-folder"),grid=node("div","gallery-grid");
+    const title=node("button","gallery-folder-header");title.type="button";title.setAttribute("aria-expanded",String(opened));title.setAttribute("aria-label",(opened?"Collapse ":"Open ")+g.name+" album, "+g.photos.length+" photos");
+    const cover=node("span","gallery-folder-cover"),coverPhoto=g.photos.find(p=>p.hasPreview!==false&&galleryURL(p.path));
+    if(coverPhoto){const img=node("img");img.src=galleryURL(coverPhoto.path);img.alt="";img.loading="lazy";img.decoding="async";img.referrerPolicy="no-referrer";img.onerror=()=>cover.replaceChildren(node("span","folder-icon"));cover.append(img)}
+    else cover.append(node("span","folder-icon"));
+    const label=node("span","gallery-folder-label");label.append(node("strong","",g.name),node("span","gallery-folder-count",g.photos.length+" photo"+(g.photos.length===1?"":"s")));
+    const arrow=node("span","gallery-folder-chevron",opened?"⌃":"⌄");arrow.setAttribute("aria-hidden","true");title.append(cover,label,arrow);
+    title.onclick=()=>{if(galleryState.openAlbums.has(g.key))galleryState.openAlbums.delete(g.key);else galleryState.openAlbums.add(g.key);galleryShow();const replacement=[...$("galleryAlbums").children].find(e=>e.dataset?.albumKey===g.key);replacement?.firstElementChild?.focus?.({preventScroll:true})};
+    section.dataset.albumKey=g.key;section.append(title);
+    list.append(section);
+    if(!opened)continue;
+    section.append(grid);
     for(const p of g.photos){
       const button=node("button","gallery-photo");button.type="button";button.setAttribute("aria-label","Open photo from "+g.name);
       const src=p.hasPreview===false?"":galleryURL(p.path);
@@ -184,7 +196,6 @@ function galleryShow(){
       button.onclick=()=>galleryOpenPhoto(p.path);
       grid.append(button);
     }
-    list.append(section);
   }
   if($("photoViewDialog").open)galleryViewerControls();
 }
@@ -228,7 +239,7 @@ async function galleryRefresh(force=false){
   finally{galleryState.loading=false;if(!galleryState.photos.length)galleryShow();}
 }
 function galleryViewerSequence(){
-  const filter=$("galleryPlaceFilter").value;
+  const filter=galleryState.viewerAlbum||$("galleryPlaceFilter").value;
   return galleryGroups().filter(g=>!filter||g.key===filter).flatMap(g=>g.photos);
 }
 function galleryViewerControls(){
@@ -251,7 +262,7 @@ async function galleryOpenPhoto(path){
     let src=photo.hasPreview===false?"":galleryURL(path);
     if(!src&&photo.hasPreview!==false){const result=await galleryApi("sign",{paths:[path]},ctx),item=result.urls?.find(x=>x.path===path);src=galleryVerifiedURL(item?.url,ctx);if(!src)throw Error("This photo could not be opened. It may have been removed.");if(session!==galleryState.viewRun)return;galleryState.signed.set(path,{url:src,expires:Date.now()+GALLERY_SIGN_TTL});}
     if(session!==galleryState.viewRun||(wasOpen&&!dialog.open)||galleryContext()?.id!==ctx.id||galleryContext()?.token!==ctx.token||!galleryState.photos.some(x=>x.path===path))return;
-    galleryState.selected=path;$("photoViewPlace").textContent=photo.place;
+    galleryState.selected=path;galleryState.viewerAlbum=galleryPlaceKey(photo.place);$("photoViewPlace").textContent=photo.place;
     const date=new Date(photo.uploadedAt);$("photoViewDate").textContent=Number.isNaN(date.getTime())?"":date.toLocaleString("en-US",{timeZone:"Pacific/Honolulu",month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"});
     const img=$("photoViewImage");img.alt="Photo from "+photo.place;img.referrerPolicy="no-referrer";
     img.onerror=()=>{if(galleryState.selected===path){galleryState.signed.delete(path);galleryViewerStatus("Preview could not load. You can still download the photo.",true);}};
@@ -280,7 +291,7 @@ $("photoViewSurface").addEventListener("touchend",event=>{
 },{passive:true});
 $("photoPrevBtn").onclick=()=>galleryViewerMove(-1);$("photoNextBtn").onclick=()=>galleryViewerMove(1);
 $("photoViewDialog").addEventListener("keydown",event=>{if(!event.defaultPrevented&&!$("photoRemoveDialog").open&&["ArrowLeft","ArrowRight"].includes(event.key)){event.preventDefault();galleryViewerMove(event.key==="ArrowRight"?1:-1)}});
-$("photoViewDialog").addEventListener("close",()=>{if($("photoViewDialog").open)return;galleryState.viewRun++;galleryState.viewLoading=false;galleryState.selected=null;galleryTouch=null;galleryViewerStatus("");galleryViewerControls()});
+$("photoViewDialog").addEventListener("close",()=>{if($("photoViewDialog").open)return;galleryState.viewRun++;galleryState.viewLoading=false;galleryState.selected=null;galleryState.viewerAlbum=null;galleryTouch=null;galleryViewerStatus("");galleryViewerControls()});
 $("photoRemoveDialog").addEventListener("close",galleryViewerControls);
 const GALLERY_IMAGE_TYPES={"jpg":"image/jpeg","jpeg":"image/jpeg","png":"image/png","heic":"image/heic","heif":"image/heif","webp":"image/webp","avif":"image/avif","gif":"image/gif","tif":"image/tiff","tiff":"image/tiff","bmp":"image/bmp"};
 function galleryOriginalMime(file){
@@ -371,7 +382,8 @@ function galleryCloseUpload(){if(!galleryState.uploading)$("photoUploadDialog").
 $("goGallery").onclick=()=>{if($("gallerySection").scrollIntoView)$("gallerySection").scrollIntoView({behavior:"smooth",block:"start"});galleryRefresh(true)};
 $("galleryConnectBtn").onclick=()=>$("shareBtn").click();
 $("galleryRefreshBtn").onclick=()=>galleryRefresh(true);
-$("galleryPlaceFilter").addEventListener("change",galleryShow);
+$("galleryPlaceFilter").addEventListener("change",()=>{const key=$("galleryPlaceFilter").value;if(key)galleryState.openAlbums.add(key);galleryShow()});
+$("galleryToggleAll").onclick=()=>{const key=$("galleryPlaceFilter").value,visible=galleryGroups().filter(g=>!key||g.key===key),collapse=visible.every(g=>galleryState.openAlbums.has(g.key));for(const g of visible){if(collapse)galleryState.openAlbums.delete(g.key);else galleryState.openAlbums.add(g.key)}galleryShow()};
 $("addPhotoBtn").onclick=()=>{
   if(!galleryContext())return;
   galleryQueueReset();placePickerReset();galleryQualityHint();$("photoUploadError").textContent="";$("photoProgressWrap").hidden=true;$("photoFileInfo").textContent="Select pictures or take a new photo. Up to 20 photos.";$("uploadPhotosBtn").textContent="Upload photos";$("photoUploadDialog").showModal();

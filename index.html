@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f5f7f2">
 <meta name="referrer" content="no-referrer">
 <title>Island Ledger — Hawaii trip spending</title>
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=11">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Hawaii Trip">
@@ -20,8 +20,10 @@
 <script src="places.js?v=1" defer></script>
 <script src="photo-coordinates.js?v=1" defer></script>
 <script src="photo-gps.js?v=1" defer></script>
-<script src="gallery.js?v=5" defer></script>
+<script src="gallery.js?v=6" defer></script>
 <script src="camera.js?v=3" defer></script>
+<script src="nearby-data.js?v=1" defer></script>
+<script src="nearby.js?v=1" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -32,7 +34,7 @@
 </header>
 <main class="wrap">
   <section class="hero">
-    <div class="hero-copy"><div class="eyebrow"> HAWAII, USA <span>·</span> TRIP WALLET</div><h1 id="tripTitle">Hawaii trip</h1><p id="tripDates">Track every adventure, one expense at a time.</p><div class="hero-controls"><button class="button primary" id="addBtn"><span class="plus">+</span> Add expense</button><button class="button ghost" id="heroSettings">Trip details</button><button class="button ghost" id="goGallery">Photos</button></div></div>
+    <div class="hero-copy"><div class="eyebrow"> HAWAII, USA <span>·</span> TRIP WALLET</div><h1 id="tripTitle">Hawaii trip</h1><p id="tripDates">Track every adventure, one expense at a time.</p><div class="hero-controls"><button class="button primary" id="addBtn"><span class="plus">+</span> Add expense</button><button class="button ghost" id="heroSettings">Trip details</button><button class="button ghost" id="goGallery">Photos</button><button class="button ghost" id="goNearby">Nearby</button></div></div>
     <div class="hero-art" aria-hidden="true"><div class="sun"></div><div class="mountain m1"></div><div class="mountain m2"></div><div class="island"></div><div class="wave w1"></div><div class="wave w2"></div><span class="palm">🌴</span></div>
     <div class="hero-caption">Aloha, adventure awaits.</div>
   </section>
@@ -74,11 +76,26 @@
     <div id="splitWarning" class="payer-hint" hidden></div>
   </section>
   <section class="card gallery-card" id="gallerySection" aria-labelledby="galleryHeading">
-    <div class="card-header gallery-header"><div><h2 id="galleryHeading">Trip photo gallery</h2><p id="galleryDescription">Your Hawaii memories, organized by place</p></div><button class="button primary compact" id="addPhotoBtn" hidden>+ Add photos</button></div>
-    <div class="gallery-tools"><label class="gallery-filter"><span class="sr-only">Filter by place</span><select id="galleryPlaceFilter" aria-label="Filter photos by place"><option value="">All places</option></select></label><span class="gallery-count" id="galleryCount">0 photos</span><button class="text-button" id="galleryRefreshBtn" hidden>Refresh ↻</button></div>
+    <div class="card-header gallery-header"><div><h2 id="galleryHeading">Trip photo gallery</h2><p id="galleryDescription">Tap a place folder to open its photos</p></div><button class="button primary compact" id="addPhotoBtn" hidden>+ Add photos</button></div>
+    <div class="gallery-tools"><label class="gallery-filter"><span class="sr-only">Filter by place</span><select id="galleryPlaceFilter" aria-label="Filter photos by place"><option value="">All places</option></select></label><span class="gallery-count" id="galleryCount">0 photos</span><button type="button" class="text-button" id="galleryToggleAll" hidden>Expand all</button><button class="text-button" id="galleryRefreshBtn" hidden>Refresh ↻</button></div>
     <div id="galleryStatus" class="gallery-status" role="status"></div>
     <div id="galleryEmpty" class="gallery-empty"><span class="gallery-empty-icon" aria-hidden="true">▧</span><h3>No trip photos yet</h3><p id="galleryEmptyText">Connect your trip to add photos and share them by place.</p><button class="button outline compact" id="galleryConnectBtn">Connect trip</button></div>
     <div id="galleryAlbums" class="gallery-albums"></div>
+  </section>
+  <section class="card nearby-card" id="nearbySection" aria-labelledby="nearbyHeading">
+    <div class="card-header nearby-header"><div><h2 id="nearbyHeading">Explore nearby</h2><p>Places to go and things to do within 30 miles</p></div><button type="button" class="button primary compact" id="nearbyLocate">Use my location</button></div>
+    <div class="nearby-body">
+      <div class="nearby-controls">
+        <label>Or choose a starting place<select id="nearbyStart" aria-label="Starting place"><option value="">Choose a Hawaii location…</option></select></label>
+        <label>Things to do<select id="nearbyCategory"><option value="">All activities</option></select></label>
+        <label>Island<select id="nearbyIsland"><option value="auto">Same island (recommended)</option><option value="all">All islands within 30 miles</option></select></label>
+      </div>
+      <div class="nearby-location" id="nearbyLocationRow" hidden><span id="nearbyLocationLabel"></span><button class="text-button" type="button" id="nearbyClear">Clear location</button></div>
+      <p id="nearbyStatus" class="nearby-status" role="status" aria-live="polite">Use your GPS or pick a starting place to find nearby recommendations. GPS stays on this device.</p>
+      <div class="nearby-results" id="nearbyResults"></div>
+      <button class="button outline" id="nearbyMore" type="button" hidden>Show more places</button>
+      <div class="nearby-disclaimer"><p>Curated Hawaii guide · straight-line distances, not driving distance. Check current conditions, reservations, access and opening hours before visiting.</p><p><a href="https://www.gohawaii.com/islands" target="_blank" rel="noopener noreferrer">Hawaii travel guide</a> · <a href="https://dlnr.hawaii.gov/dsp/" target="_blank" rel="noopener noreferrer">State parks &amp; alerts</a> · <a href="https://www.nps.gov/state/hi/index.htm" target="_blank" rel="noopener noreferrer">National parks</a> · <a href="https://hioceansafety.com/" target="_blank" rel="noopener noreferrer">Ocean safety</a></p><p>Coordinates adapted from <a href="https://honesthawaii.com/data" target="_blank" rel="noopener noreferrer">Honest Hawaiʻi</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</p></div>
+    </div>
   </section>
   <section class="card ledger" id="ledgerSection">
     <div class="card-header ledger-header"><div><h2>Expenses <span class="count" id="expenseBadge">0</span></h2><p>Manage and review trip transactions</p></div><div class="ledger-actions"><button class="button outline compact" id="exportBtn">↓ Export CSV</button><button class="button primary compact" id="addBtn2">+ Add expense</button></div></div>

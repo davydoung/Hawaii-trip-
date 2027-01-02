@@ -50,5 +50,11 @@ Run `node tests/camera.test.cjs` for the camera control and lifecycle tests. If 
 
 ### Browse photos full-screen
 
-Open any photo in the gallery and swipe left to see the following photo or right to see the preceding photo. Previous/Next buttons and left/right keyboard arrows are also available, with a photo-position counter. Navigation uses the gallery’s displayed ordering and respects the selected location filter (all visible albums when no filter is selected); it stops at the first and last photo. Photo-upload and owner-only delete permissions are unchanged.
+Open any photo in the gallery and swipe left to see the following photo or right to see the preceding photo. Previous/Next buttons and left/right keyboard arrows are also available, with a photo-position counter. Navigation stays within the currently opened place folder and stops at its first and last photo. Gallery folders are collapsed by default, including existing photos, and can be expanded individually or all at once. Folder matching ignores case, whitespace, Hawaiian apostrophes and diacritics. The open/closed state stays intact through live refresh while the app is open. Photo-upload and owner-only delete permissions are unchanged.
 
+
+### Explore nearby
+
+Tap **Nearby** and **Use my location** (or pick a starting landmark manually). The app uses an on-device Haversine distance calculation to show curated destinations within a 30-mile straight-line radius, sorted nearest first. Activity categories and island filters help narrow the results. The default is the nearest island; other islands within the radius can be displayed via the island filter. Directions link to Google Maps using only a public destination coordinate, never the user's origin or trip token. No location is stored, uploaded, or shared. Location access is requested only after the user taps the GPS button.
+
+180 activity suggestions across six Hawaiian islands use the existing approximate coordinate dataset adapted from Honest Hawaiʻi (CC BY 4.0); suggestions are original descriptions informed by the Hawaii Tourism Authority visitor guide and public state/national park resources. This is a curated guide, not a real-time business catalog or access/safety/booking feed. Verify closures, reservations, hours, weather, and ocean conditions before travel.

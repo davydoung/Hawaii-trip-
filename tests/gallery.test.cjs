@@ -1,8 +1,8 @@
 const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs");
 const source=["places.js","photo-coordinates.js","photo-gps.js","gallery.js"].map(p=>fs.readFileSync(require("node:path").join(__dirname,"../"+p),"utf8")).join("\n"), nodes=new Map();
 class Element{
-  constructor(tag="",cls="",content=""){this.tag=tag;this.className=cls;this.textContent=content;this.children=[];this.value="";this.style={};this.hidden=false;this.open=false;this.classList={toggle(){}}}
-  append(...x){this.children.push(...x)} replaceChildren(...x){this.children=x} setAttribute(){} addEventListener(type,fn){this["on"+type]=fn} click(){this.clicked=true} showModal(){this.open=true} close(){if(this.open){this.open=false;this.onclose?.()}}
+  constructor(tag="",cls="",content=""){this.tag=tag;this.className=cls;this.textContent=content;this.children=[];this.dataset={};this.attributes={};this.value="";this.style={};this.hidden=false;this.open=false;this.classList={toggle(){}}}
+  append(...x){this.children.push(...x)} replaceChildren(...x){this.children=x} setAttribute(k,v){this.attributes[k]=v} addEventListener(type,fn){this["on"+type]=fn} click(){this.clicked=true} showModal(){this.open=true} close(){if(this.open){this.open=false;this.onclose?.()}}
 }
 const $=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)};
 const id="00000000-0000-4000-8000-000000000001",token="a".repeat(64),origin="https://example.supabase.co",path=n=>id+"/cGxhY2U/00000000-0000-4000-8000-"+String(n).padStart(12,"0")+".jpg";
@@ -30,19 +30,35 @@ const run=expr=>vm.runInContext(expr,ctx);
   assert.equal(run("galleryGroups()[1].photos[0].path"),path(2));
   assert.equal(run('galleryPlaceKey("  Waikiki   BEACH ")'),"waikiki beach");
   assert.equal(run('galleryVerifiedURL("https://evil.example/image",galleryContext())'),"");
-  await run("galleryOpenPhoto(galleryViewerSequence()[0].path)");
+  // All pre-existing albums are collapsed by default, with correct grouping and counts.
+  const albums=()=> $("galleryAlbums").children;
+  const waikiki=()=>albums().find(a=>a.dataset.albumKey==="waikiki beach");
+  assert.equal(albums().length,2);assert.ok(albums().every(a=>a.children.length===1));
+  assert.equal(waikiki().children[0].children[1].children[1].textContent,"2 photos");
+  assert.equal(run('galleryPlaceKey("Hawaiʻi")'),run('galleryPlaceKey("Hawaii")'));
+  waikiki().children[0].onclick();assert.equal(waikiki().children.length,2);assert.equal(waikiki().children[1].children.length,2);
+  await run("galleryRefresh(true)");assert.equal(waikiki().children.length,2);
+  run("galleryShow()");assert.equal(waikiki().children.length,2);
+  $("galleryToggleAll").onclick();assert.ok(albums().every(a=>a.children.length===2));
+  $("galleryToggleAll").onclick();assert.ok(albums().every(a=>a.children.length===1));
+  waikiki().children[0].onclick();
+  // Opening a folder photo limits the swipe sequence to that album.
+  await waikiki().children[1].children[0].onclick(); // onClick may not return the Promise
+  while(run("galleryState.viewLoading"))await new Promise(r=>setTimeout(r,1));
   assert.equal($("photoViewDialog").open,true);assert.equal($("removePhotoBtn").hidden,false);
-  assert.equal($("photoViewCounter").textContent,"1 / 3");assert.equal($("photoPrevBtn").disabled,true);assert.equal($("photoNextBtn").disabled,false);
-  // One-finger horizontal swipes browse photos; vertical movement and pinch do not.
+  assert.equal($("photoViewCounter").textContent,"1 / 2");assert.equal($("photoPrevBtn").disabled,true);assert.equal($("photoNextBtn").disabled,false);
   const surface=$("photoViewSurface"),swipe=(dx,dy)=>{surface.ontouchstart({touches:[{identifier:1,clientX:200,clientY:100}]});surface.ontouchend({changedTouches:[{identifier:1,clientX:200+dx,clientY:100+dy}]})};
-  swipe(-100,5);assert.equal($("photoViewCounter").textContent,"2 / 3");
-  swipe(-15,120);assert.equal($("photoViewCounter").textContent,"2 / 3");
-  swipe(110,0);assert.equal($("photoViewCounter").textContent,"1 / 3");
-  await $("photoNextBtn").onclick();assert.equal($("photoViewCounter").textContent,"2 / 3");
-  $("photoViewDialog").onkeydown({key:"ArrowRight",preventDefault(){}});assert.equal($("photoViewCounter").textContent,"3 / 3");assert.equal($("photoNextBtn").disabled,true);
-  swipe(-150,0);assert.equal($("photoViewCounter").textContent,"3 / 3");
+  swipe(-100,5);assert.equal($("photoViewCounter").textContent,"2 / 2");
+  swipe(-15,120);assert.equal($("photoViewCounter").textContent,"2 / 2");
+  swipe(110,0);assert.equal($("photoViewCounter").textContent,"1 / 2");
+  await $("photoNextBtn").onclick();assert.equal($("photoViewCounter").textContent,"2 / 2");
+  $("photoViewDialog").onkeydown({key:"ArrowLeft",preventDefault(){}});assert.equal($("photoViewCounter").textContent,"1 / 2");
+  $("photoViewDialog").onkeydown({key:"ArrowRight",preventDefault(){}});assert.equal($("photoViewCounter").textContent,"2 / 2");
+  assert.equal($("photoNextBtn").disabled,true);
+  swipe(-150,0);assert.equal($("photoViewCounter").textContent,"2 / 2");
   $("photoViewDialog").close();
-  $("galleryPlaceFilter").value="waikiki beach";run("galleryShow()");
+  $("galleryPlaceFilter").value="waikiki beach";$("galleryPlaceFilter").onchange();
+  assert.equal(albums().length,1);assert.equal(waikiki().children.length,2);
   await run("galleryOpenPhoto(galleryViewerSequence()[0].path)");assert.equal($("photoViewCounter").textContent,"1 / 2");
   swipe(-120,2);assert.equal($("photoViewCounter").textContent,"2 / 2");assert.equal(run("galleryState.selected"),path(1));assert.equal($("photoNextBtn").disabled,true);
   surface.ontouchstart({touches:[{identifier:1,clientX:200,clientY:100},{identifier:2,clientX:230,clientY:100}]});surface.ontouchend({changedTouches:[{identifier:1,clientX:310,clientY:100}]});assert.equal($("photoViewCounter").textContent,"2 / 2");
@@ -74,6 +90,6 @@ const run=expr=>vm.runInContext(expr,ctx);
   assert.ok(uploads.every(x=>!Object.hasOwn(x,"latitude")&&!Object.hasOwn(x,"longitude")));
   while(run("galleryState.loading"))await new Promise(r=>setTimeout(r,1));
   ctx.room={id:"different-room",access:"other"};ctx.connected=false;await run("galleryRefresh(true)");assert.equal($("galleryAlbums").children.length,0);
-  console.log("PASS: swipe navigation, keyboard and buttons, album filter, first/last boundaries, albums, case-insensitive locations, newest-first photos, signed URL validation, individual deletion, friend photo upload, camera queue, separate auto albums, room isolation.");
+  console.log("PASS: existing photo folders, default collapsed, expand/collapse all, refresh preserves open folders, swipe within album, keyboard and buttons, album filter, first/last boundaries, albums, case-insensitive locations, newest-first photos, signed URL validation, individual deletion, friend photo upload, camera queue, separate auto albums, room isolation.");
 })().catch(e=>{console.error(e);process.exitCode=1});
 
