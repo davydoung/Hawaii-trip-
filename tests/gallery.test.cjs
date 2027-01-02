@@ -7,8 +7,8 @@ class Element{
 const $=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)};
 const id="00000000-0000-4000-8000-000000000001",token="a".repeat(64),origin="https://example.supabase.co",path=n=>id+"/cGxhY2U/00000000-0000-4000-8000-"+String(n).padStart(12,"0")+".jpg";
 let photos=[{place:"Waikiki Beach",path:path(1),uploadedAt:"2026-12-31T03:00:00Z"},{place:" waikiki  beach ",path:path(2),uploadedAt:"2026-12-31T04:00:00Z"},{place:"Diamond Head",path:path(3),uploadedAt:"2026-12-31T05:00:00Z"}];
-const calls=[],uploads=[];
-const ctx={console,URL,AbortController,setTimeout,clearTimeout,setInterval(){},window:{addEventListener(){}},document:{addEventListener(){},visibilityState:"visible"},Option:class{constructor(text,value){this.text=text;this.value=value}},room:null,role:"owner",connected:false,roomBlocked:false,config:{url:origin,key:"publishable_key"},isOwner:()=>ctx.role==="owner",node:(...x)=>new Element(...x),$,uuid:()=>path(4),toast(){},fetch:async(url,opt)=>{const b=JSON.parse(opt.body);calls.push(b.action);if(b.action==="upload")uploads.push(b);assert.equal(b.roomId,id);assert.equal(b.token,token);const payload=b.action==="list"?{photos}:b.action==="sign"?{urls:b.paths.map(path=>({path,url:origin+"/storage/v1/object/sign/island-trip-photos/"+path+"?token=temporary"}))}:b.action==="remove"?(ctx.role==="owner"?(photos=photos.filter(x=>x.path!==b.path),{ok:true}):{error:"Only the owner can remove photos"}):{};return{ok:!payload.error,json:async()=>payload};}};
+const calls=[],uploads=[],transfers=[],downloads=[];
+const ctx={console,URL,AbortController,setTimeout,clearTimeout,setInterval(){},window:{addEventListener(){}},document:{addEventListener(){},visibilityState:"visible",body:{append(){}},createElement(){return {click(){downloads.push(this.href)},remove(){}}}},Option:class{constructor(text,value){this.text=text;this.value=value}},room:null,role:"owner",connected:false,roomBlocked:false,config:{url:origin,key:"publishable_key"},isOwner:()=>ctx.role==="owner",node:(...x)=>new Element(...x),$,uuid:()=>path(4).split("/").pop().slice(0,-4),toast(){},fetch:async(url,opt)=>{if(opt.method==="PUT"){transfers.push({url,body:opt.body});return{ok:true}}const b=JSON.parse(opt.body);calls.push(b.action);if(b.action==="upload")uploads.push(b);assert.equal(b.roomId,id);assert.equal(b.token,token);const payload=b.action==="list"?{photos}:b.action==="sign"?{urls:b.paths.map(path=>({path,url:origin+"/storage/v1/object/sign/island-trip-photos/"+path+"?token=temporary"}))}:b.action==="prepare_original"?{path:id+"/cGxhY2U/"+b.photoId+".jpg",url:origin+"/storage/v1/object/upload/sign/island-trip-originals/"+id+"/cGxhY2U/"+b.photoId+".jpg?token=temporary"}:b.action==="download"?{url:origin+"/storage/v1/object/sign/island-trip-photos/"+b.path+"?token=temporary&download=photo.jpg",filename:"photo.jpg",original:false}:b.action==="remove"?(ctx.role==="owner"?(photos=photos.filter(x=>x.path!==b.path),{ok:true}):{error:"Only the owner can remove photos"}):{};return{ok:!payload.error,json:async()=>payload};}};
 vm.createContext(ctx);vm.runInContext(source,ctx);
 const run=expr=>vm.runInContext(expr,ctx);
 (async()=>{
@@ -55,7 +55,7 @@ const run=expr=>vm.runInContext(expr,ctx);
   // Wait for the post-removal refresh before testing the viewer UI.
   while(run("galleryState.loading"))await new Promise(r=>setTimeout(r,1));
   ctx.role="viewer";await run("galleryRefresh(true)");assert.equal($("addPhotoBtn").hidden,false);
-  await run("galleryOpenPhoto(galleryState.photos[0].path)");assert.equal($("removePhotoBtn").hidden,true);
+  await run("galleryOpenPhoto(galleryState.photos[0].path)");assert.equal($("removePhotoBtn").hidden,true);assert.equal($("downloadPhotoBtn").disabled,false);await $("downloadPhotoBtn").onclick();assert.equal(downloads.length,1);assert.ok(downloads[0].includes("download=photo.jpg"));
   await assert.rejects(run('galleryApi("remove",{path:galleryState.photos[0].path})'),/Only the owner/);
   $("addPhotoBtn").onclick();assert.equal($("photoUploadDialog").open,true);assert.equal($("photoPlaceSelect").value,"__auto__");
   $("photoCameraBtn").onclick();assert.equal($("photoCameraInput").clicked,true);
@@ -68,11 +68,12 @@ const run=expr=>vm.runInContext(expr,ctx);
   assert.equal(run("galleryState.queue[0].autoPlace"),"Unknown location");
   run('galleryGpsAssign(galleryState.queue[0],{latitude:21.2766,longitude:-157.827},"photo GPS");galleryGpsAssign(galleryState.queue[1],{latitude:21.2614,longitude:-157.8059},"photo GPS");galleryGpsRender()');
   assert.equal(run("galleryState.queue[0].autoPlace").toLowerCase(),"waikiki beach");assert.equal(run("galleryState.queue[1].autoPlace"),"Diamond Head");
-  run('galleryMakeJPEG=async()=>"fake-resized-jpeg"');
+  run('galleryMakeJPEG=async()=>"fake-resized-jpeg";galleryFullResolution=async()=>({type:"image/jpeg",size:100})');
   await $("photoUploadForm").onsubmit({preventDefault(){}});
-  assert.deepEqual(uploads.map(x=>x.place.toLowerCase()),["waikiki beach","diamond head"]);
+  assert.equal(transfers.length,2);assert.ok(uploads.every(x=>x.requireOriginal===true));assert.deepEqual(uploads.map(x=>x.place.toLowerCase()),["waikiki beach","diamond head"]);
   assert.ok(uploads.every(x=>!Object.hasOwn(x,"latitude")&&!Object.hasOwn(x,"longitude")));
   while(run("galleryState.loading"))await new Promise(r=>setTimeout(r,1));
   ctx.room={id:"different-room",access:"other"};ctx.connected=false;await run("galleryRefresh(true)");assert.equal($("galleryAlbums").children.length,0);
   console.log("PASS: swipe navigation, keyboard and buttons, album filter, first/last boundaries, albums, case-insensitive locations, newest-first photos, signed URL validation, individual deletion, friend photo upload, camera queue, separate auto albums, room isolation.");
 })().catch(e=>{console.error(e);process.exitCode=1});
+

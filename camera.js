@@ -99,7 +99,7 @@ async function cameraCapture(){
   if(!cameraState.stream||cameraState.starting||cameraState.capturing||galleryState.queue.length>=20)return;
   const session=cameraState.generation;cameraState.capturing=true;cameraSync();cameraStatus("Preparing photo…");
   try{
-    const canvas=document.createElement("canvas");if(!cameraFrame(canvas,$("cameraVideo"),1600))throw Error("Camera not ready");
+    const canvas=document.createElement("canvas");if(!cameraFrame(canvas,$("cameraVideo"),Math.max($("cameraVideo").videoWidth,$("cameraVideo").videoHeight)))throw Error("Camera not ready");
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.94));cameraResize(canvas,1,1);
     if(session!==cameraState.generation||!$("proCameraDialog").open)return;if(!blob)throw Error("Could not capture image");
     const name="Hawaii-camera-"+Date.now()+".jpg",file=typeof File==="function"?new File([blob],name,{type:"image/jpeg",lastModified:Date.now()}):Object.assign(blob,{name,lastModified:Date.now()});
@@ -129,3 +129,4 @@ $("proCameraDialog").addEventListener("cancel",e=>{e.preventDefault();cameraClos
 $("proCameraDialog").addEventListener("close",()=>{if(cameraState.stream||cameraState.starting)cameraStop()});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&$("proCameraDialog").open&&(cameraState.stream||cameraState.starting)){cameraStop();cameraState.paused=true;$("cameraPlaceholder").hidden=false;$("cameraPlaceholder").textContent="Camera paused";cameraStatus("Camera paused while the app was in the background.");cameraSync()}});
 window.addEventListener("pagehide",()=>cameraStop());
+
